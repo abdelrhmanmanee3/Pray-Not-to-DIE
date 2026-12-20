@@ -1,5 +1,6 @@
 """Main menu: the baked illustration with invisible click zones over its
-START GAME and EXIT signs, a hover glow, a fade-in, drifting fog and a rare bat."""
+START GAME and EXIT signs, a hover glow, a fade-in, drifting fog, a rare bat
+and a living Reaper (breathing shadow, robe smoke, glowing eyes)."""
 import math
 import random
 
@@ -8,6 +9,7 @@ import pygame
 import config
 from core.run import load_run
 from game import ui
+from game.effects import MenuReaper
 from game.states.base import State
 
 
@@ -42,6 +44,7 @@ class MenuState(State):
         self.bat = None
         self.next_bat = self.rng.uniform(*config.BAT_INTERVAL) / 2
         self.fade = pygame.Surface(config.INTERNAL_SIZE)
+        self.reaper = MenuReaper(self.rng)
 
     def hovered(self):
         pos = self.app.mouse_pos()
@@ -63,6 +66,7 @@ class MenuState(State):
 
     def update(self, dt):
         self.t += dt
+        self.reaper.update(dt, self.app.mouse_pos(), self.hovered())
         for f in self.fog:
             f[0] += f[2] * dt
             if f[0] > 1920:
@@ -92,9 +96,13 @@ class MenuState(State):
 
     def draw(self, surf):
         surf.blit(self.bg, (0, 0))
+        if config.FX["menu_reaper"]:
+            self.reaper.draw_shadow(surf)
         if config.FX["menu_fog"]:
             for x, y, _ in self.fog:
                 surf.blit(self.puff, (x, y))
+        if config.FX["menu_reaper"]:
+            self.reaper.draw_eyes(surf)              # over the fog: his eyes cut through it
         if self.bat and config.FX["menu_bats"]:
             self.draw_bat(surf)
         name = self.hovered()

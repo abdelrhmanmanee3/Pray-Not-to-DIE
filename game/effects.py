@@ -231,3 +231,123 @@ def draw_reaper_eyes(surf, box, danger, t):
             pygame.draw.circle(glow, (110, 220, 255, alpha // 5), (glow_r, glow_r), int(glow_r * (1 - i / 6)))
         surf.blit(glow, (x - glow_r, cy - glow_r))
         pygame.draw.ellipse(surf, (190, 245, 255), (x - r, cy - r * 0.6, 2 * r, 1.2 * r))
+
+
+def soft_blob(radius, color, peak_alpha, steps=16):
+    """A round blob that fades from `peak_alpha` in the middle to 0 at its edge."""
+    blob = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
+    for i in range(steps):
+        k = i / steps                                   # 0 = outer ring, -> 1 = centre
+        a = int(peak_alpha * k * k)
+        pygame.draw.circle(blob, (*color, a), (radius, radius), max(1, int(radius * (1 - k))))
+    return blob
+
+
+def additive_glow(radius, color):
+    """Black square with a bright round falloff; blitted with BLEND_RGB_ADD it
+    only ever brightens the art below (light, not paint)."""
+    glow = pygame.Surface((radius * 2, radius * 2))
+    for i in range(radius, 0, -1):
+        k = (1 - i / radius) ** 2.2                     # sharp bright core, long faint tail
+        pygame.draw.circle(glow, [int(c * k) for c in color], (radius, radius), i)
+    return glow
+
+
+class MenuReaper:
+    """Brings the baked Reaper on the launch screen to life without new art:
+    his shadow breathes, dark smoke peels off his robe, and his eyes glow,
+    flare now and then and follow the mouse. Positions: LAYOUT["menu"]."""
+
+    def __init__(self, rng):
+        L = config.LAYOUT["menu"]
+        R = config.MENU_REAPER
+        self.rng = rng
+        self.t = 0.0
+        self.eyes = L["reaper_eyes"]                    # [(x, y, radius), ...]
+        self.face = L["reaper_face"]                    # centre of the faint light on the skull
+        self.emitters = L["reaper_smoke"]               # points along the robe's edge
+        sx, sy, sw, sh = L["reaper_shadow"]
+        self.shadow_rect = pygame.Rect(sx, sy, sw, sh)
+        aura = soft_blob(256, (6, 2, 14), 255)
+        self.shadow = pygame.transform.smoothscale(aura, (sw, sh))
+        self.puffs = [soft_blob(r, R["smoke_color"], 255) for r in R["smoke_sizes"]]
+        self.smoke = []                                 # [x, y, vx, vy, age, life]
+        self.spawn_left = 0.0
+        self.eye_glows = [additive_glow(r * R["eye_glow_scale"], R["eye_color"]) for _, _, r in self.eyes]
+        self.face_glow = additive_glow(R["face_glow_radius"], R["eye_color"])
+        self.flare = None                               # seconds into the current flare, or None
+        self.next_flare = rng.uniform(*R["flare_every"])
+        self.look = pygame.Vector2()                    # eyes' current offset towards the mouse
+        self.hover = None                               # menu zone under the mouse (the app may draw first)
+
+    def update(self, dt, mouse, hover):
+        R = config.MENU_REAPER
+        self.t += dt
+        # Smoke: a steady trickle from random points on the robe.
+        self.spawn_left -= dt
+        while self.spawn_left <= 0:
+            self.spawn_left += 1 / R["smoke_per_second"]
+            x, y = self.rng.choice(self.emitters)
+            vx = self.rng.uniform(*R["smoke_vx"])
+            vy = self.rng.uniform(*R["smoke_vy"])
+            self.smoke.append([x + self.rng.uniform(-14, 14), y + self.rng.uniform(-14, 14),
+                               vx, vy, 0.0, self.rng.uniform(*R["smoke_life"])])
+        for p in self.smoke:
+            p[0] += p[2] * dt
+            p[1] += p[3] * dt
+            p[2] *= 1 - 0.3 * dt                        # slows as it spreads out
+            p[4] += dt
+        self.smoke = [p for p in self.smoke if p[4] < p[5]]
+        # Eye flare: a sudden brightening every few seconds.
+        if self.flare is None:
+            self.next_flare -= dt
+            if self.next_flare <= 0:
+                self.flare = 0.0
+        else:
+            self.flare += dt
+            if self.flare >= R["flare_seconds"]:
+                self.flare = None
+                self.next_flare = self.rng.uniform(*R["flare_every"])
+        # Gaze: ease towards the mouse, at most look_px away.
+        fx, fy = self.face
+        want = pygame.Vector2(mouse[0] - fx, mouse[1] - fy)
+        if want.length() > 0:
+            want.scale_to_length(min(R["look_px"], want.length() / 40))
+        self.look += (want - self.look) * min(1.0, dt * 4)
+        self.hover = hover
+
+    def brightness(self):
+        R = config.MENU_REAPER
+        breath = 0.5 + 0.5 * math.sin(self.t * 2 * math.pi / R["breath_seconds"])
+        k = R["eye_base"] + R["eye_breath"] * breath
+        if self.flare is not None:
+            k += R["flare_boost"] * math.sin(math.pi * self.flare / R["flare_seconds"])
+        k += R["hover_boost"].get(self.hover, 0.0)
+        return k
+
+    def draw_shadow(self, surf):
+        """Under the fog: the dark aura and the smoke."""
+        R = config.MENU_REAPER
+        breath = 0.5 + 0.5 * math.sin(self.t * 2 * math.pi / R["breath_seconds"])
+        sway = R["shadow_sway_px"] * math.sin(self.t * 2 * math.pi / R["sway_seconds"])
+        self.shadow.set_alpha(int(R["shadow_alpha"][0] + (R["shadow_alpha"][1] - R["shadow_alpha"][0]) * breath))
+        surf.blit(self.shadow, self.shadow_rect.move(sway, 0))
+        n = len(self.puffs)
+        for x, y, _, _, age, life in self.smoke:
+            k = age / life
+            puff = self.puffs[min(n - 1, int(k * n))]   # grows as it ages
+            puff.set_alpha(int(R["smoke_alpha"] * math.sin(math.pi * k)))   # fades in, then out
+            surf.blit(puff, puff.get_rect(center=(x, y)))
+
+    def draw_eyes(self, surf):
+        """Over the fog: light, added on top of the art."""
+        k = self.brightness()
+        lvl = max(0, min(255, int(255 * k)))
+        face = self.face_glow.copy()
+        face.fill((lvl // 3,) * 3, special_flags=pygame.BLEND_RGB_MULT)   # faint light on the skull
+        surf.blit(face, face.get_rect(center=self.face), special_flags=pygame.BLEND_RGB_ADD)
+        for (x, y, _), base in zip(self.eyes, self.eye_glows):
+            glow = base.copy()
+            glow.fill((lvl,) * 3, special_flags=pygame.BLEND_RGB_MULT)
+            surf.blit(glow, glow.get_rect(center=(x + self.look.x, y + self.look.y)),
+                      special_flags=pygame.BLEND_RGB_ADD)

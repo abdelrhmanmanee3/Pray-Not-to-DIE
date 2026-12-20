@@ -231,6 +231,29 @@ ENDING_LINES = [               # VICTORY: (minimum total stars, line); the first
 ]
 BAT_INTERVAL = (9.0, 20.0)     # seconds between bats on the menu
 FOG_LAYERS = 5
+MENU_REAPER = {                # the living Reaper on the launch screen (positions: LAYOUT["menu"])
+    "breath_seconds": 4.5,     # one slow breath: shadow darkens and eyes brighten together
+    "sway_seconds": 7.0,
+    "shadow_alpha": (40, 130),  # dark aura over his robe, light -> dark
+    "shadow_sway_px": 14,
+    "smoke_per_second": 9,
+    "smoke_life": (2.5, 4.5),  # seconds
+    "smoke_vx": (-55, -15),    # px/s: drifts left, away from the hospital
+    "smoke_vy": (-30, -5),     # ...and up
+    "smoke_sizes": (22, 30, 40, 52, 64, 78),   # puff radius as it ages
+    "smoke_color": (14, 8, 24),
+    "smoke_alpha": 230,
+    "eye_color": (90, 220, 255),
+    "eye_glow_scale": 3,       # glow radius = eye radius x this
+    "face_glow_radius": 120,
+    "eye_base": 0.55,          # eye brightness = base + breath (0..1) x eye_breath + flare + hover
+    "eye_breath": 0.3,
+    "flare_every": (4.0, 9.0), # seconds between flares
+    "flare_seconds": 0.8,
+    "flare_boost": 0.7,
+    "hover_boost": {"start": 0.25, "exit": 0.6, "continue": 0.25},   # he notices
+    "look_px": 3,              # how far the eyes' glow follows the mouse
+}
 
 # --------------------------------------------------------------------------
 # Polish (Phase 6): every effect can be switched off here. Feel only: none of
@@ -247,6 +270,7 @@ FX = {
     "transitions": True,       # cross-fade between all screens
     "menu_fog": True,          # drifting fog on the main menu
     "menu_bats": True,         # a rare bat across the menu sky
+    "menu_reaper": True,       # menu Reaper: breathing shadow, robe smoke, glowing eyes
     "floating_text": True,     # "Healed!" / "Lost..." rising above the bed
     "screen_shake": True,      # short shake when a patient dies
     "tooltips": True,          # inspect: hover an algorithm sign for its cheat-sheet lines
@@ -381,6 +405,11 @@ LAYOUT = {
         "exit": (830, 938, 258, 67),     # over the baked EXIT sign
         "fog_band": (0, 560, 1920, 520),
         "bat_band": (60, 260),           # y range of the bat's flight
+        "reaper_eyes": [(820, 210, 16), (871, 219, 12)],   # x, y, radius of each eye in the art
+        "reaper_face": (835, 235),
+        "reaper_shadow": (300, 120, 560, 760),             # dark aura box over his robe
+        "reaper_smoke": [(470, 230), (430, 300), (450, 380), (480, 440), (500, 520),
+                         (460, 640), (400, 720), (470, 780), (560, 800)],   # robe's outer wisps
     },
     "inspect": {
         "header": (0, 0, 1920, 128),
