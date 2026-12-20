@@ -8,7 +8,7 @@ import os
 # --------------------------------------------------------------------------
 # Simulation (engine) values - used by core/, which never imports pygame
 # --------------------------------------------------------------------------
-WAVE_LENGTH = 40               # ticks per wave
+WAVE_LENGTH = 50               # ticks per wave (raised from 40: walking costs time)
 WAVE_SIZE = 8                  # patients per wave
 
 SHORT_BURST = (2, 4)           # inclusive ranges
@@ -16,7 +16,7 @@ LONG_BURST = (6, 9)
 # Death rule (starvation taken to the extreme): a patient whose treatment has
 # not STARTED within `deadline` ticks of arrival dies. Each patient draws its
 # deadline from this range; the engine applies it every tick.
-DEADLINE_RANGE = (5, 20)
+DEADLINE_RANGE = (10, 25)      # ticks to START treatment (raised +5: walking costs time)
 DEADLINE_TIGHTEN_PER_WAVE = 2  # from wave 3 on, the max deadline drops by this per wave
 ARRIVAL_RANGE = (0, 25)        # must stay < WAVE_LENGTH
 PRIORITY_RANGE = (1, 5)        # engine value: 1 = most urgent
