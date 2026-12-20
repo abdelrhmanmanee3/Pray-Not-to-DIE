@@ -15,7 +15,7 @@ def set_cursor(hand):
     """Hand pointer over clickable things, arrow elsewhere (ignored where the
     system has no cursors, e.g. the headless test driver)."""
     try:
-        pygame.mouse.set_system_cursor(pygame.SYSTEM_CURSOR_HAND if hand else pygame.SYSTEM_CURSOR_ARROW)
+        pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hand else pygame.SYSTEM_CURSOR_ARROW)
     except pygame.error:
         pass
 
@@ -32,19 +32,37 @@ class App:
         self.running = True
         self.state = None
         self.state_name = None
+        self.fade_from, self.fade_left = None, 0.0   # cross-fade between screens
         self.change("MENU")
 
     # ---------------------------------------------------------------- states
     def change(self, name, **kwargs):
         from game.states import STATES       # imported here: states import App helpers
+        self.fade_from = self.screen.copy()  # last frame of the old screen, faded out on top
+        self.fade_left = config.FADE_SECONDS
         self.state = STATES[name](self, **kwargs)
-        set_cursor(False)                    # every screen starts with the normal arrow
         self.state_name = name
+        set_cursor(False)                    # every screen starts with the normal arrow
 
-    def start_run(self):
-        from core.run import RunState
-        self.run = RunState.new()
+    def start_run(self, seed=None):
+        from core.run import RunState, delete_save
+        delete_save()                        # a new run replaces any saved one
+        self.run = RunState.new(seed if seed is not None else config.RUN_SEED)
         self.change("INSPECT")
+
+    def resume_run(self, run):
+        self.run = run
+        self.change("INSPECT")
+
+    def draw(self):
+        """Draw the screen, then the old screen fading out over it after a change."""
+        self.state.draw(self.screen)
+        if self.fade_left > 0 and self.fade_from is not None:
+            self.fade_from.set_alpha(int(255 * self.fade_left / config.FADE_SECONDS))
+            self.screen.blit(self.fade_from, (0, 0))
+
+    def tick_fade(self, dt):
+        self.fade_left = max(0.0, self.fade_left - dt)
 
     def quit(self):
         self.running = False
@@ -106,7 +124,8 @@ class App:
         for e in events:
             self.handle(e)
         self.state.update(dt)
-        self.state.draw(self.screen)
+        self.tick_fade(dt)
+        self.draw()
 
     def loop(self):
         clock = pygame.time.Clock()
@@ -118,7 +137,8 @@ class App:
             # fixed timestep: the game logic always advances in equal steps
             while acc >= config.FIXED_DT and self.running:
                 self.state.update(config.FIXED_DT)
+                self.tick_fade(config.FIXED_DT)
                 acc -= config.FIXED_DT
-            self.state.draw(self.screen)
+            self.draw()
             self.present()
         pygame.quit()

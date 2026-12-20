@@ -76,15 +76,37 @@ class InspectState(State):
         cx, cy = r.right + 30, r.centery          # red cross after the wave number
         pygame.draw.rect(surf, config.C_RED, (cx - 6, cy - 16, 12, 32))
         pygame.draw.rect(surf, config.C_RED, (cx - 16, cy - 6, 32, 12))
-        sub = config.WAVE_TITLES.get(self.run.wave, config.WAVE_TITLE_DEFAULT)
+        sub = config.WAVES[self.run.wave - 1]["title"]
         ui.text(surf, a, sub, 28, L["wave_sub"], config.C_GREY)
+        self.draw_strip(surf)
         ui.glow_text(surf, a, "INSPECT THE PATIENTS", 64, L["title"], anchor="midtop")
-        ui.text(surf, a, "Think twice, they have families too", 28, L["title_sub"], config.C_CREAM,
+        ui.text(surf, a, config.WAVES[self.run.wave - 1]["hint"], 28, L["title_sub"], config.C_CREAM,
                 anchor="midtop")
         self.draw_watch(surf, L["watch"])
         secs = max(0, math.ceil(self.time_left))
         color = config.C_RED if secs <= 5 else config.C_GREEN
         ui.glow_text(surf, a, f"00:{secs:02d}", 76, L["timer"], color, glow=color, anchor="topright")
+
+    def draw_strip(self, surf):
+        """Wave progress: done waves show their stars, the current one glows."""
+        a = self.assets
+        x0, y0, w, h, gap = L["strip"]
+        done = {r.wave: r for r in self.run.records}
+        for i in range(config.TOTAL_WAVES):
+            wave = i + 1
+            box = pygame.Rect(x0 + i * (w + gap), y0, w, h)
+            current = wave == self.run.wave
+            if current:
+                ui.glow_rect(surf, box, config.C_GLOW, 0.8 + 0.4 * ui.pulse(self.t))
+            pygame.draw.rect(surf, config.C_WOOD_DARK if wave in done or current else (40, 32, 28), box,
+                             border_radius=6)
+            edge = config.C_GREEN if wave in done else config.C_GLOW if current else config.C_IRON
+            pygame.draw.rect(surf, edge, box, 3, border_radius=6)
+            color = config.C_CREAM if wave in done or current else config.C_GREY
+            ui.text(surf, a, str(wave), 34, box.center, color, anchor="center")
+            if wave in done:                    # its stars under the box
+                for k in range(3):
+                    ui.star(surf, (box.centerx - 17 + k * 17, box.bottom + 15), 9, k < done[wave].score.stars)
 
     def draw_watch(self, surf, center):
         x, y = center

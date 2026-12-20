@@ -1,6 +1,7 @@
 """State registry: name -> screen class. The state machine is App.change()."""
 from game.states.debug import DebugState
 from game.states.final import FinalState
+from game.states.game_over import GameOverState
 from game.states.inspect import InspectState
 from game.states.menu import MenuState
 from game.states.results import ResultsState
@@ -13,6 +14,7 @@ STATES = {
     "SIM": SimState,
     "RESULTS": ResultsState,
     "WAVE_SUMMARY": SummaryState,
-    "GAME_OVER": FinalState,       # end of the run after TOTAL_WAVES (deaths never end it)
+    "VICTORY": FinalState,         # every wave done (nobody loses: deaths never end a run)
+    "GAME_OVER": GameOverState,    # the player left the run early
     "DEBUG": DebugState,
 }

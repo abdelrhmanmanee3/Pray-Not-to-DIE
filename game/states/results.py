@@ -3,6 +3,7 @@ patients, the score with its deductions, stars, and both Gantt charts."""
 import pygame
 
 import config
+from core.run import save_run
 from game import ui
 from game.states.base import State
 from game.states.inspect import dark_backdrop
@@ -31,10 +32,11 @@ class ResultsState(State):
         if name == "next":
             self.app.change("WAVE_SUMMARY")
         elif name == "retry":
-            self.app.run.records.pop()          # forget this attempt; same wave, same seed
+            self.app.run.retry_wave()           # forget this attempt; same wave, same seed
+            save_run(self.app.run)
             self.app.change("SIM")
-        elif name == "menu":
-            self.app.change("MENU")
+        elif name == "menu":                    # leaving: GAME_OVER, or VICTORY if this was the last wave
+            self.app.change("VICTORY" if self.app.run.outcome(left=True) == "victory" else "GAME_OVER")
 
     def handle(self, event):
         if event.type == pygame.KEYDOWN:

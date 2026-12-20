@@ -11,15 +11,37 @@ import os
 WAVE_LENGTH = 50               # ticks per wave (raised from 40: walking costs time)
 WAVE_SIZE = 8                  # patients per wave
 
-SHORT_BURST = (2, 4)           # inclusive ranges
-LONG_BURST = (6, 9)
-# Death rule (starvation taken to the extreme): a patient whose treatment has
-# not STARTED within `deadline` ticks of arrival dies. Each patient draws its
-# deadline from this range; the engine applies it every tick.
-DEADLINE_RANGE = (10, 25)      # ticks to START treatment (raised +5: walking costs time)
-DEADLINE_TIGHTEN_PER_WAVE = 2  # from wave 3 on, the max deadline drops by this per wave
-ARRIVAL_RANGE = (0, 25)        # must stay < WAVE_LENGTH
 PRIORITY_RANGE = (1, 5)        # engine value: 1 = most urgent
+
+# Death rule (starvation taken to the extreme): a patient whose treatment has
+# not STARTED within `deadline` ticks of arrival dies; the engine applies it every tick.
+
+# The waves, designed on purpose (data, read by core/wave_gen.py). Per wave:
+#   arrivals   ("spread", first, last) = evenly spaced (+-1 tick of jitter),
+#              ("random", first, last) = anywhere in that range
+#   bursts     treatment time range (inclusive)
+#   priorities drawn from this list; repeat a value to make it more likely
+#   deadline   death threshold range: ticks a patient can wait for treatment to START
+#   special    fixed patients that replace random ones (the lesson of the wave)
+# Patients are renumbered by arrival time, and the first always arrives at t=0.
+WAVES = [
+    {"title": "FIRST DAY",
+     "hint": "Patients come one at a time. Even FCFS looks fine today.",
+     "arrivals": ("spread", 0, 30), "bursts": (3, 5), "priorities": (1, 2, 3, 4, 5),
+     "deadline": (18, 28), "special": []},
+    {"title": "CONVOY",
+     "hint": "One long case arrives first. Will everyone wait behind it?",
+     "arrivals": ("random", 1, 5), "bursts": (1, 2), "priorities": (2, 3, 4),
+     "deadline": (18, 30), "special": [{"arrival": 0, "burst": 10, "priority": 3}]},
+    {"title": "STARVATION",
+     "hint": "Urgent cases keep coming. The 1-gem patient may wait forever.",
+     "arrivals": ("spread", 0, 24), "bursts": (3, 5), "priorities": (1, 1, 2),
+     "deadline": (16, 24), "special": [{"arrival": 1, "burst": 3, "priority": 5, "deadline": 45}]},
+    {"title": "RUSH HOUR",
+     "hint": "Everyone arrives at once. Shortest first keeps the queue moving.",
+     "arrivals": ("random", 0, 2), "bursts": (1, 6), "priorities": (1, 2, 3, 4, 5),
+     "deadline": (20, 34), "special": []},
+]
 # The UI shows priority as gems: more gems = more urgent, so gems = 6 - priority.
 PRIORITY_PIPS_MAX = 5
 
@@ -29,7 +51,8 @@ PRIORITY_PIPS_MAX = 5
 # --------------------------------------------------------------------------
 # Run, scoring and ranking
 # --------------------------------------------------------------------------
-TOTAL_WAVES = 4                # the run ends after this wave; deaths never end it
+TOTAL_WAVES = len(WAVES)       # 4 (user decision). No losing: the run always ends in VICTORY
+                               # after the last wave; GAME_OVER only when the player leaves a run
 RUN_SEED = None                # None = new random run every time, int = fixed run
 
 # score = 100 * optimal_avg_wait / player_avg_wait, capped at 100.
@@ -69,6 +92,7 @@ SMOOTH_SCALING = True          # smoothscale when the window is not 1920x1080
 # --------------------------------------------------------------------------
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 ASSET_DIR = os.path.join(ROOT_DIR, "assets")
+SAVE_FILE = os.path.join(ROOT_DIR, "save.json")   # the run in progress (deleted when it ends)
 FONT_FILE = "fonts/Jersey10-Regular.ttf"     # Jersey 10, OFL 1.1, see assets/fonts/OFL.txt
 FONT_SCALE = 1.3                             # Jersey 10 runs small: sizes in code are scaled by this
 MENU_BACKGROUND = "Launch screen.jpeg"
@@ -134,11 +158,16 @@ SECONDS_PER_TICK = 0.75        # real seconds per engine tick at 1x
 SPEEDS = (1, 2, 4)             # speed choices; pause is separate
 SIM_END_DELAY = 1.5            # seconds to linger on the finished room
 MENU_FADE_SECONDS = 1.2
+FADE_SECONDS = 0.35            # cross-fade between any two screens
+ENDING_LINES = [               # VICTORY: (minimum total stars, line); the first that fits is shown
+    (11, "Legendary shift. The Reaper went home hungry."),
+    (8, "A good night. Most of the town will wake up tomorrow."),
+    (4, "You made it to morning. Some beds are empty now."),
+    (0, "The night is over. The Reaper is still smiling."),
+]
 BAT_INTERVAL = (9.0, 20.0)     # seconds between bats on the menu
 FOG_LAYERS = 5
 
-WAVE_TITLES = {1: "SHORT TREATMENTS", 2: "LONG TREATMENTS"}
-WAVE_TITLE_DEFAULT = "MIXED TREATMENT TIMES"
 
 ALGORITHMS = [  # (engine name, button title, description, preemptive)
     ("FCFS", "FCFS", "Treat in order of arrival", False),
@@ -188,12 +217,14 @@ PATIENT_COLORS = [(214, 92, 92), (92, 152, 214), (120, 190, 100), (220, 170, 70)
 LAYOUT = {
     "menu": {
         "start": (791, 837, 336, 80),    # over the baked START GAME sign
+        "continue": (300, 843, 440, 80), # code-drawn sign, only when a saved run exists
         "exit": (830, 938, 258, 67),     # over the baked EXIT sign
         "fog_band": (0, 560, 1920, 520),
         "bat_band": (60, 260),           # y range of the bat's flight
     },
     "inspect": {
         "header": (0, 0, 1920, 128),
+        "strip": (300, 18, 48, 52, 8),    # wave progress boxes after "WAVE X/4": x, y, w, h, gap
         "wave": (40, 22), "wave_sub": (40, 74),
         "title": (960, 4), "title_sub": (960, 84),
         "watch": (1580, 64), "timer": (1880, 14),
@@ -218,9 +249,9 @@ LAYOUT = {
         "gantt": (20, 925, 1590, 145),    # bottom edge of the map is grass
         "center_msg": (960, 540),         # PAUSED / WAVE OVER
         "toast": (960, 430),              # short message for an invalid click (midtop, corridor wall)
-        "pause_menu": (330, 440, 500, 330),   # over the reception: no beds there
-        "pause_button": (60, 115, 380, 64),   # RESUME, offset inside the pause menu; HINT below it
-        "pause_step": 80,
+        "pause_menu": (330, 440, 500, 400),   # over the reception: no beds there
+        "pause_button": (60, 115, 380, 64),   # first button, offset inside the pause menu
+        "pause_step": 80,                     # RESUME, HINT (Mode 2), LEAVE RUN
         "bed_label_gems": 9,              # gem size above each bed
     },
     "results": {
@@ -234,17 +265,24 @@ LAYOUT = {
         "next": (1560, 992, 300, 70),
     },
     "summary": {
-        "title": (960, 40),
-        "table": (210, 170, 1500, 600),
-        "totals": (960, 830),
+        "title": (960, 36),
+        "card": (360, 130, 1200, 270),    # the wave just played
+        "table": (210, 430, 1500, 470),   # every wave so far
         "next": (1560, 992, 320, 70),
     },
-    "final": {
-        "title": (960, 40),
-        "table": (210, 170, 1500, 560),
-        "verdict": (960, 790),
+    "final": {                            # VICTORY
+        "title": (960, 30),
+        "headline": (960, 112),           # total score / stars / saved
+        "table": (210, 232, 1500, 496),
+        "verdict": (960, 750),
         "menu": (1200, 992, 320, 70),
         "exit": (1560, 992, 320, 70),
+    },
+    "game_over": {
+        "title": (960, 120),
+        "panel": (460, 270, 1000, 520),
+        "retry": (1180, 992, 320, 70),
+        "menu": (1560, 992, 320, 70),
     },
     # Hospital map, in MAP IMAGE PIXELS (1344x756), not screen pixels: the game
     # scales them to 1920x1080 when drawing. F3 on the SIM screen draws all of this.

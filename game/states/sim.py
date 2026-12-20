@@ -14,6 +14,7 @@ import config
 from core.engine import SWITCH, WaveSim, run_wave
 from core.metrics import compute, patient_metrics
 from core.patient import priority_to_pips
+from core.run import save_run
 from core.schedulers import SJF, SRTF, PlayerChoice, all_schedulers
 from game import sprites, ui
 from game.app import set_cursor
@@ -62,6 +63,9 @@ class SimState(State):
         bx, by, bw, bh = L["pause_button"]
         self.resume_rect = pygame.Rect(self.menu_rect.x + bx, self.menu_rect.y + by, bw, bh)
         self.hint_rect = self.resume_rect.move(0, L["pause_step"])
+        slots = 2 if self.mode == config.MODE_PLAY else 1          # HINT only exists in Mode 2
+        self.leave_rect = self.resume_rect.move(0, slots * L["pause_step"])
+        self.menu_rect.h = self.leave_rect.bottom + 60 - self.menu_rect.y     # fit the buttons
         self.map = MapView(self.assets)
         self.show_map_debug = False                    # F3
         bed_w = self.map.bed_rect(1).width
@@ -140,6 +144,9 @@ class SimState(State):
                     return
                 if self.mode == config.MODE_PLAY and self.hint_rect.collidepoint(event.pos):
                     self.show_hint = not self.show_hint
+                    return
+                if self.leave_rect.collidepoint(event.pos):
+                    self.app.change("GAME_OVER")       # leaving mid-wave ends the run early
                     return
                 if self.menu_rect.collidepoint(event.pos):
                     return
@@ -301,12 +308,15 @@ class SimState(State):
         if self.finished_at is None:
             self.finished_at = self.t
         elif self.t - self.finished_at >= config.SIM_END_DELAY:
+            decisions = []
             if self.mode == config.MODE_WATCH:
                 metrics = compute(self.result)
             else:
                 metrics = compute(self.sim.finish(PlayerChoice.name))
                 self.preemptive = self.run.preemption_allowed   # preemptive wave -> compare with SRTF
-            self.run.record(metrics, self.algorithm, self.preemptive)
+                decisions = self.player.decisions               # the player log, kept in the save file
+            self.run.record(metrics, self.algorithm, self.preemptive, decisions)
+            save_run(self.run)
             self.app.change("RESULTS")
 
     # ------------------------------------------------------------ drawing
@@ -453,8 +463,12 @@ class SimState(State):
             label = f"HINT: {'ON' if self.show_hint else 'OFF'}"
             ui.signboard(surf, a, self.hint_rect, label, 32, hover=self.hint_rect.collidepoint(mouse),
                          selected=self.show_hint, chains=False)
-            ui.text(surf, a, "Hint = who the optimal algorithm would pick", 20,
-                    (self.menu_rect.centerx, self.hint_rect.bottom + 14), config.C_GREY, anchor="midtop")
+        ui.signboard(surf, a, self.leave_rect, "LEAVE RUN", 32, hover=self.leave_rect.collidepoint(mouse),
+                     color=config.C_RED, chains=False)
+        note = "Hint = who the optimal algorithm would pick" if self.mode == config.MODE_PLAY \
+            else "Leaving ends the run (GAME OVER)"
+        ui.text(surf, a, note, 20, (self.menu_rect.centerx, self.leave_rect.bottom + 14), config.C_GREY,
+                anchor="midtop")
 
     def draw(self, surf):
         self.map.draw_background(surf)
