@@ -78,7 +78,7 @@ class DeathFlicker:
 
 
 def draw_bony_hand(surf, wrist, reach, alpha=255):
-    """Placeholder Reaper hand (until config.REAPER_HAND_IMAGE exists): a dark
+    """Placeholder Reaper hand (if config.REAPER_HAND_IMAGES are missing): a dark
     sleeve and four curled bone fingers. wrist = (x, y); reach 0..1 = how far
     the fingers are stretched over the bed."""
     x, y = wrist
@@ -110,28 +110,48 @@ def draw_bony_hand(surf, wrist, reach, alpha=255):
 
 
 class ReaperHand:
-    """The Reaper's hand slides in at the bed's top corner, grabs, and leaves."""
+    """Starvation made visible: the Reaper's arm reaches in from the top-right with
+    the hand open, closes on the patient who died waiting, and pulls back out.
+    images = (open, closed) from config.REAPER_HAND_IMAGES, or None for the
+    code-drawn placeholder."""
 
-    def __init__(self, bed, image=None):
+    REACH_IN, GRAB, PULL_OUT = 0.35, 0.5, 0.62      # phase boundaries, share of the effect's time
+
+    def __init__(self, bed, images=None):
         self.bed = pygame.Rect(bed)
-        self.image = image                                           # real art, when it exists
+        self.images = images
+        self.target = (self.bed.centerx, self.bed.top + 8)          # the patient's chest
         self.t = 0.0
 
     def update(self, dt):
         self.t += dt
         return self.t < config.REAPER_HAND_SECONDS
 
-    def draw(self, surf):
+    def pose(self):
+        """(how far out of reach 0..1, hand closed?, alpha) at the current time."""
         k = self.t / config.REAPER_HAND_SECONDS
-        reach = math.sin(math.pi * k)                                # out and back
-        corner = (self.bed.right + 26 - int(30 * reach), self.bed.top - 40 + int(30 * reach))
-        alpha = int(255 * min(1.0, reach * 2))
-        if self.image is not None:
-            img = self.image.copy()
-            img.set_alpha(alpha)
-            surf.blit(img, img.get_rect(bottomleft=(corner[0] - 20, corner[1] + 20)))
+        if k < self.REACH_IN:
+            away = (1 - k / self.REACH_IN) ** 2                     # eases in
+        elif k < self.PULL_OUT:
+            away = 0.0
         else:
-            draw_bony_hand(surf, corner, reach, alpha)
+            away = ((k - self.PULL_OUT) / (1 - self.PULL_OUT)) ** 2  # speeds up leaving
+        alpha = round(255 * min(1.0, k / 0.12, (1 - k) / 0.15))
+        return away, k >= self.GRAB, max(0, alpha)
+
+    def draw(self, surf):
+        away, closed, alpha = self.pose()
+        if self.images is None:
+            corner = (self.bed.right + 26 - int(30 * (1 - away)), self.bed.top - 40 + int(30 * (1 - away)))
+            draw_bony_hand(surf, corner, 1 - away, alpha)
+            return
+        img = self.images[1 if closed else 0].copy()
+        img.set_alpha(alpha)
+        gx, gy = config.REAPER_HAND_GRAB
+        d = config.REAPER_HAND_REACH * away
+        x = self.target[0] + d - gx * img.get_width()
+        y = self.target[1] - d - gy * img.get_height()
+        surf.blit(img, (round(x), round(y)))
 
 
 class FloatText:

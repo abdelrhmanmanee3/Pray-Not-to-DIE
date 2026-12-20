@@ -78,8 +78,9 @@ class SimState(State):
         self.doctor_sprite = sprites.DoctorSprite(self.assets)
         self.step_timer = 0.0                          # footstep sound countdown
         self.fx = []                                   # running visual effects (game/effects.py)
-        self.hand_image = (self.assets.load_raw(config.REAPER_HAND_IMAGE)
-                           if self.assets.exists(config.REAPER_HAND_IMAGE) else None)
+        # Reaper arm (open, closed); the code-drawn hand stands in if the art is missing
+        self.hand_images = (tuple(self.assets.load_raw(p) for p in config.REAPER_HAND_IMAGES)
+                            if all(self.assets.exists(p) for p in config.REAPER_HAND_IMAGES) else None)
         self.walk_paths = {}                           # Walk -> screen points along the corridors
         # patients walking in and out (cosmetic). Those arriving at t=0 need a short
         # "doors open" intro before the clock starts, so they can reach their beds.
@@ -282,7 +283,7 @@ class SimState(State):
                 if config.FX["death_flicker"]:
                     self.fx.append(effects.DeathFlicker())
                 if config.FX["reaper_hand"]:
-                    self.fx.append(effects.ReaperHand(self.bed_rect(e.patient_id), self.hand_image))
+                    self.fx.append(effects.ReaperHand(self.bed_rect(e.patient_id), self.hand_images))
                 if config.FX["floating_text"]:
                     self.fx.append(effects.FloatText(self.assets, "Lost...", self.float_pos(e.patient_id),
                                                      config.C_RED))
@@ -401,11 +402,11 @@ class SimState(State):
                 ui.glow_rect(surf, bed, config.C_GLOW, 0.8, width=10)
         if self.walkers.in_bed(p, self.walk_time):   # empty map bed until they have walked in;
                                                      # healed patients fade out (PatientSprite)
-            spr.draw(surf, (x, y))
+            spr.draw(surf, (x, y + config.BED_DROP))
 
         # label row above the bed: [number] gems [box], then a thin remaining-time bar.
         # plaque: green = healed, red = died. box: arrival time, then time left to start.
-        top = y - int(bed.width * 2.05) - 6    # top of the bed sprite (taller than the map bed)
+        top = y - spr.bed_height - 6           # top of the bed sprite (taller than the map bed)
         g = L["bed_label_gems"]
         gems_w = 5 * (g + 2)
         row_w = 22 + 4 + gems_w + 4 + 34

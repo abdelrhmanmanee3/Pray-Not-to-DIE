@@ -128,6 +128,13 @@ CHARACTERS = ["Baker", "Boy", "Farmer", "Grandma", "Grandma_2", "Grandpa",
               "fa7l", "fa7l_2", "fa7l_3", "women"]
 BED_FRAME_COUNT = 8            # frames per bed strip (the brief planned 10)
 BED_FRAME_COUNT_OVERRIDE = {"Grandma": 6}   # AI sheets are often off: fix here
+# The bed art has transparent space and faint glow around the bed itself. The frames
+# are cropped to the solid bed (alpha >= BED_SOLID_ALPHA; the glow above it is kept)
+# and scaled so the bed is BED_COVER x the map bed's width: it then hides the bed
+# painted on the map underneath (very visible once a patient dies and turns grey).
+BED_SOLID_ALPHA = 200
+BED_COVER = 1.08
+BED_DROP = 4                   # px: drawn this much lower, so it also hides the map bed's footboard
 
 # Sprite sheets from the brief that are not in the repo yet. The slicer reads
 # them with this config the day they are added; until then a placeholder shows.
@@ -247,9 +254,12 @@ HEAL_FX_SECONDS = 1.6
 HEAL_SPARKLES = 14
 DEATH_FLICKER_SECONDS = 0.9
 DEATH_FLICKER_DEPTH = 120      # px of red at the screen edges
-REAPER_HAND_SECONDS = 1.8
-REAPER_HAND_SCALE = 1.6        # size of the code-drawn placeholder hand
-REAPER_HAND_IMAGE = "fx/reaper_hand.png"   # not in the repo yet: drawn in code until it is
+REAPER_HAND_SECONDS = 2.2      # reach in (open) -> grab (closes) -> pull back out
+REAPER_HAND_SCALE = 1.6        # size of the code-drawn placeholder hand (used if the art is missing)
+REAPER_HAND_IMAGES = ("fx/reaper_hand_open.png", "fx/reaper_hand_closed.png")   # tools/cut_reaper_arm.py
+REAPER_HAND_HEIGHT = 130       # px, the cut arm images
+REAPER_HAND_GRAB = (0.30, 0.70)   # point of the hand in the image (fractions) placed on the patient
+REAPER_HAND_REACH = 110        # px the arm travels in from the top-right
 REAPER_EYES = (20, 84, 230, 150)           # HUD corner box (over the forest, no bed there)
 REAPER_FULL_LOSS = 0.5         # eyes fully close when this share of the run's patients is lost
 

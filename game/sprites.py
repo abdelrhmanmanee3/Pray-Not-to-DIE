@@ -86,29 +86,46 @@ def load_bed_strip(assets, character, count=None):
     return frames
 
 
-def bed_frames(assets, character, width):
-    """All animation frames for one character, scaled so the bed is `width` px.
+def solid_box(frame):
+    """The bed itself: bounding box of the largest solid shape (no faint glow, and
+    no stray slivers the AI left at the frame's edge)."""
+    solid = pygame.mask.from_surface(frame, config.BED_SOLID_ALPHA).connected_component()
+    rects = solid.get_bounding_rects()
+    return rects[0].unionall(rects[1:]) if rects else frame.get_rect()
 
-    Returns {"healing": [...], "breathing": [...], "dead": Surface}.
-    Frames keep their full canvas (glow above the bed) and are drawn
-    anchored at their bottom-centre, so every character lines up.
+
+def bed_frames(assets, character, width):
+    """All animation frames for one character, scaled so the bed covers a map
+    bed `width` px wide.
+
+    Returns {"healing": [...], "breathing": [...], "dead": Surface, "bed_height": int}.
+    Every frame is cut with the sick frame's solid box (sides and bottom; the
+    glow above the bed stays), so all frames line up when drawn anchored at
+    their bottom-centre, and the bed fills BED_COVER x the map bed.
     """
     key = (character, width)
     if key in _bed_cache:
         return _bed_cache[key]
     raw = load_bed_strip(assets, character)
-    scale = width / raw[0].get_width()
-    healing = [pygame.transform.smoothscale(f, (width, round(f.get_height() * scale))) for f in raw]
+    solid = solid_box(raw[0])
+    target_w = round(width * config.BED_COVER)
+    scale = target_w / solid.w
+    healing = []
+    for f in raw:
+        cut = pygame.Rect(solid.x, 0, solid.w, solid.bottom).clip(f.get_rect())
+        f = f.subsurface(cut)
+        healing.append(pygame.transform.smoothscale(f, (target_w, round(f.get_height() * scale))))
+    bed_height = round(solid.h * scale)            # visible bed, for the label row above it
     sick = healing[0]
     # The art has no breathing strip yet: build 6 frames by gently squashing the
     # sick frame vertically (one breath in and out).
     breathing = []
     for i in range(6):
         k = 1 - config.BREATH_SQUASH * (1 - math.cos(2 * math.pi * i / 6)) / 2
-        breathing.append(pygame.transform.smoothscale(sick, (width, round(sick.get_height() * k))))
+        breathing.append(pygame.transform.smoothscale(sick, (target_w, round(sick.get_height() * k))))
     dead = pygame.transform.grayscale(sick)
     dead.fill((150, 150, 160), special_flags=pygame.BLEND_RGB_MULT)
-    _bed_cache[key] = {"healing": healing, "breathing": breathing, "dead": dead}
+    _bed_cache[key] = {"healing": healing, "breathing": breathing, "dead": dead, "bed_height": bed_height}
     return _bed_cache[key]
 
 
@@ -144,6 +161,7 @@ class PatientSprite:
         self.sick_frame = f["healing"][0]
         self.healed_frame = f["healing"][-1]
         self.dead_frame = f["dead"]
+        self.bed_height = f["bed_height"]       # px from the bed's bottom to its headboard
         self.state = "sick"
         self.t = 0.0
 
