@@ -1,0 +1,44 @@
+"""Comparator: runs the SAME patients through every algorithm and returns the
+results side by side, plus which algorithm is optimal and which is most efficient.
+
+Optimal for average waiting time (what the score compares against):
+  - non-preemptive runs: SJF  (shortest job first)
+  - preemptive runs:     SRTF (shortest remaining time first)
+"""
+from dataclasses import dataclass
+from typing import Dict, List
+
+import config
+from core.engine import run_wave
+from core.metrics import WaveMetrics, compute
+from core.patient import Patient
+from core.schedulers import all_schedulers
+
+
+@dataclass
+class Comparison:
+    results: Dict[str, WaveMetrics]      # algorithm name -> metrics, in all_schedulers() order
+
+    def optimal(self, preemptive: bool) -> WaveMetrics:
+        name = config.OPTIMAL_PREEMPTIVE if preemptive else config.OPTIMAL_NON_PREEMPTIVE
+        return self.results[name]
+
+    def ranking(self) -> List[WaveMetrics]:
+        return rank(list(self.results.values()))
+
+    def most_efficient(self) -> WaveMetrics:
+        return self.ranking()[0]
+
+
+def efficiency_key(m) -> tuple:
+    """Lower is better: compared in config.EFFICIENCY_ORDER (wait, turnaround, deaths)."""
+    return tuple(round(getattr(m, field), 6) for field in config.EFFICIENCY_ORDER)
+
+
+def rank(items: list) -> list:
+    """Sort by efficiency; Python's sort is stable, so ties keep the input order."""
+    return sorted(items, key=efficiency_key)
+
+
+def compare(patients: List[Patient], wave_length: int = config.WAVE_LENGTH) -> Comparison:
+    return Comparison({s.name: compute(run_wave(patients, s, wave_length)) for s in all_schedulers()})

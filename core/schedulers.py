@@ -62,3 +62,28 @@ class PreemptivePriority(Priority):
 
 def all_schedulers() -> List[Scheduler]:
     return [FCFS(), SJF(), SRTF(), Priority(), PreemptivePriority()]
+
+
+class PlayerChoice(Scheduler):
+    """Mode 2: the player is the short-term scheduler.
+
+    The doctor finishes the current patient (non-preemptive) unless the player
+    asks to interrupt, and stays idle when nobody has been picked.
+    """
+    name = "You"
+
+    def __init__(self):
+        self.next_id: Optional[int] = None   # patient picked to be treated next
+        self.interrupt = False               # True = preempt the running patient now
+
+    def select(self, ready, current):
+        pick = next((p for p in ready if p.id == self.next_id), None)
+        if pick is None or pick is current:
+            self.next_id = None              # picked patient is gone or already on the CPU
+            self.interrupt = False
+            return current
+        if current is None or self.interrupt:
+            self.next_id = None
+            self.interrupt = False
+            return pick
+        return current                       # picked patient waits until the doctor is free

@@ -35,3 +35,12 @@ def generate_wave(wave_number: int, seed: Optional[int] = None,
     raw.sort(key=lambda r: r[0])  # stable: equal arrivals keep generation order
     raw[0] = (0,) + raw[0][1:]    # the earliest patient always arrives at t=0 (start of the Gantt chart)
     return [Patient(i + 1, a, b, pr, d) for i, (a, b, pr, d) in enumerate(raw)]
+
+
+# Hand-checkable teaching example (the "Wave 3/10" set), given as (AT, BT, PR), PR 1 = most urgent.
+WAVE3_EXAMPLE = [(0, 4, 1), (1, 3, 5), (2, 6, 1), (3, 2, 4), (4, 5, 3), (5, 3, 2), (6, 7, 1), (7, 4, 3)]
+
+
+def example_wave(deadline: int = config.WAVE_LENGTH) -> List[Patient]:
+    """WAVE3_EXAMPLE as patients. The deadline is long enough that nobody dies."""
+    return [Patient(i + 1, at, bt, pr, deadline) for i, (at, bt, pr) in enumerate(WAVE3_EXAMPLE)]

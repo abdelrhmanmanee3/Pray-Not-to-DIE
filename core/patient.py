@@ -2,6 +2,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
 
+from config import PRIORITY_PIPS_MAX
+
 
 class Status(Enum):
     PENDING = "pending"        # has not arrived yet
@@ -42,3 +44,13 @@ class Patient:
     def fresh_copy(self) -> "Patient":
         """Same input attributes, all progress reset (used by the engine and comparator)."""
         return Patient(self.id, self.arrival, self.burst, self.priority, self.deadline)
+
+
+# The engine uses 1 = most urgent. The game shows priority as gems where
+# more gems = more urgent, so the two are mirror images of each other.
+def priority_to_pips(priority: int) -> int:
+    return PRIORITY_PIPS_MAX + 1 - priority
+
+
+def pips_to_priority(pips: int) -> int:
+    return PRIORITY_PIPS_MAX + 1 - pips

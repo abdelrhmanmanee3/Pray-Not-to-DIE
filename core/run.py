@@ -1,0 +1,104 @@
+"""Run state across the waves (pure logic, no pygame).
+
+A run is config.TOTAL_WAVES waves. Deaths never end the run; after the last
+wave the final screen ranks the algorithms by efficiency.
+"""
+import random
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
+
+import config
+from core.comparator import Comparison, compare, rank
+from core.metrics import WaveMetrics
+from core.patient import Patient
+from core.scoring import Score, wave_score
+from core.wave_gen import generate_wave
+
+
+@dataclass
+class WaveRecord:
+    wave: int
+    mode: str                 # config.MODE_WATCH or config.MODE_PLAY
+    algorithm: str            # the chosen algorithm, or "You" in Mode 2
+    preemptive: bool          # decides the optimal: SRTF if True, SJF if False
+    player: WaveMetrics
+    comparison: Comparison
+    score: Score
+
+    @property
+    def optimal(self) -> WaveMetrics:
+        return self.comparison.optimal(self.preemptive)
+
+
+@dataclass
+class Totals:
+    """One algorithm (or the player) over every patient of the run."""
+    algorithm: str
+    avg_waiting: float
+    avg_turnaround: float
+    avg_response: float
+    deaths: int
+
+
+def totals(name: str, metrics: List[WaveMetrics]) -> Totals:
+    pts = [p for m in metrics for p in m.patients]
+    n = max(1, len(pts))
+    return Totals(name, sum(p.waiting for p in pts) / n, sum(p.turnaround for p in pts) / n,
+                  sum(p.response for p in pts) / n, sum(p.died for p in pts))
+
+
+@dataclass
+class RunState:
+    seed: int
+    mode: str = config.MODE_WATCH
+    algorithm_index: int = 0                   # last algorithm chosen on the inspect screen
+    wave: int = 1
+    records: List[WaveRecord] = field(default_factory=list)
+
+    @classmethod
+    def new(cls, seed: Optional[int] = config.RUN_SEED) -> "RunState":
+        return cls(seed if seed is not None else random.randrange(1_000_000))
+
+    @property
+    def wave_seed(self) -> int:
+        return self.seed * 100 + self.wave     # same run seed -> same waves
+
+    def patients(self) -> List[Patient]:
+        return generate_wave(self.wave, self.wave_seed)
+
+    def characters(self) -> Dict[int, str]:
+        """Which bed art each patient of this wave uses (no repeats in a wave)."""
+        rng = random.Random(self.wave_seed)
+        chosen = rng.sample(config.CHARACTERS, config.WAVE_SIZE)
+        return {i + 1: c for i, c in enumerate(chosen)}
+
+    def record(self, player: WaveMetrics, algorithm: str, preemptive: bool) -> WaveRecord:
+        """Score the finished wave against the optimal run on the same patients."""
+        comparison = compare(self.patients())
+        rec = WaveRecord(self.wave, self.mode, algorithm, preemptive, player, comparison,
+                         wave_score(player, comparison.optimal(preemptive)))
+        self.records.append(rec)
+        return rec
+
+    @property
+    def is_last_wave(self) -> bool:
+        return self.wave >= config.TOTAL_WAVES
+
+    def next_wave(self) -> None:
+        self.wave += 1
+
+    @property
+    def total_score(self) -> float:
+        return round(sum(r.score.total for r in self.records), 1)
+
+    @property
+    def total_deaths(self) -> int:
+        return sum(r.player.deaths for r in self.records)
+
+    def final_ranking(self) -> List[Totals]:
+        """Every algorithm over all waves of the run, most efficient first."""
+        names = [s for s in self.records[0].comparison.results] if self.records else []
+        return rank([totals(n, [r.comparison.results[n] for r in self.records]) for n in names])
+
+    def player_totals(self) -> Totals:
+        return totals("You", [r.player for r in self.records])
