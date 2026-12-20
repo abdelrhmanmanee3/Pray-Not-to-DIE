@@ -64,3 +64,19 @@ def test_player_idle_doctor_lets_deadline_pass():
         sim.step(you)                          # nobody is ever picked
     sim.step(you)                              # t3: deadline reached -> dead
     assert sim.all_resolved and sim.patients[0].death_time == 3
+
+
+def test_patient_dying_right_after_a_context_switch_is_not_treated():
+    # Regression (Mode 2 crash): P2 must start before t=2. The player interrupts P1 at
+    # t=1, the switch tick hands the doctor to P2, but at t=2 P2's deadline is reached.
+    sim = WaveSim([P(1, 0, 5), P(2, 1, 2, deadline=1)], 20, context_switch=1)
+    you = S.PlayerChoice()
+    you.next_id = 1
+    sim.step(you)                              # t0: P1
+    you.next_id, you.interrupt = 2, True
+    sim.step(you)                              # t1: context switch to P2
+    sim.step(you)                              # t2: P2 dies -> doctor idle, not treating a dead patient
+    p2 = sim.patients[1]
+    assert sim.timeline == [1, SWITCH, None]
+    assert (p2.status.value, p2.death_time, p2.start_time, p2.remaining) == ("dead", 2, None, 2)
+    assert sim.current is None

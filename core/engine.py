@@ -107,6 +107,10 @@ class WaveSim:
                 p.death_time = p.deadline_time
                 self.ready.remove(p)
                 self.events.append(Event(p.deadline_time, "death", p.id))
+                if p is self.current:
+                    # only possible after a context switch handed the doctor to a patient
+                    # who had not started yet: a dead patient cannot stay on the CPU
+                    self.current = None
 
         # 3. selection by the short-term scheduler (skipped during a context switch)
         chosen = None
