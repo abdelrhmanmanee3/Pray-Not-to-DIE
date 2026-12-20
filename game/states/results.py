@@ -23,12 +23,28 @@ class ResultsState(State):
         super().__init__(app)
         self.rec = app.run.records[-1]
         self.bg = dark_backdrop(self.assets)
-        self.next_rect = pygame.Rect(L["continue"])
+        self.buttons = {"menu": pygame.Rect(L["menu"]), "retry": pygame.Rect(L["retry"]),
+                        "next": pygame.Rect(L["next"])}
         self.t = 0.0
 
-    def handle(self, event):
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and self.next_rect.collidepoint(event.pos):
+    def press(self, name):
+        if name == "next":
             self.app.change("WAVE_SUMMARY")
+        elif name == "retry":
+            self.app.run.records.pop()          # forget this attempt; same wave, same seed
+            self.app.change("SIM")
+        elif name == "menu":
+            self.app.change("MENU")
+
+    def handle(self, event):
+        if event.type == pygame.KEYDOWN:
+            keys = {pygame.K_RETURN: "next", pygame.K_SPACE: "next", pygame.K_r: "retry", pygame.K_ESCAPE: "menu"}
+            if event.key in keys:
+                self.press(keys[event.key])
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for name, rect in self.buttons.items():
+                if rect.collidepoint(event.pos):
+                    self.press(name)
 
     def update(self, dt):
         self.t += dt
@@ -38,33 +54,47 @@ class ResultsState(State):
         surf.blit(self.bg, (0, 0))
         who = "YOU" if rec.mode == config.MODE_PLAY else rec.algorithm
         ui.glow_text(surf, a, f"WAVE {rec.wave}/{config.TOTAL_WAVES} RESULTS", 60, L["title"], anchor="midtop")
-        opt = rec.optimal
+        me, opt = rec.player, rec.optimal
         rows = [
-            ("Avg waiting", f"{rec.player.avg_waiting:.2f}", f"{opt.avg_waiting:.2f}"),
-            ("Avg turnaround", f"{rec.player.avg_turnaround:.2f}", f"{opt.avg_turnaround:.2f}"),
-            ("Avg response", f"{rec.player.avg_response:.2f}", f"{opt.avg_response:.2f}"),
-            ("Deaths", str(rec.player.deaths), str(opt.deaths)),
-            ("Starved (waited > {})".format(config.STARVATION_THRESHOLD), str(rec.player.starved), str(opt.starved)),
+            ("Avg waiting", f"{me.avg_waiting:.2f}", f"{opt.avg_waiting:.2f}"),
+            ("Avg turnaround", f"{me.avg_turnaround:.2f}", f"{opt.avg_turnaround:.2f}"),
+            ("Avg response", f"{me.avg_response:.2f}", f"{opt.avg_response:.2f}"),
+            ("Deaths", str(me.deaths), str(opt.deaths)),
+            (f"Starved (waited > {config.STARVATION_LIMIT})", str(me.starved), str(opt.starved)),
+            ("Ignored critical", str(me.ignored_critical), str(opt.ignored_critical)),
         ]
-        ui.table(surf, a, L["stats"], ["", who, f"OPTIMAL ({opt.algorithm})"], rows, [0.46, 0.25, 0.29], size=32,
-                 row_h=66)
+        ui.table(surf, a, L["stats"], ["", who, f"OPTIMAL ({opt.algorithm})"], rows, [0.46, 0.25, 0.29], size=30,
+                 row_h=56)
 
-        # score panel
+        # score panel: total, stars, then the breakdown line by line
         box = pygame.Rect(L["score"])
         ui.wood(surf, box)
         s = rec.score
-        ui.glow_text(surf, a, "SCORE", 40, (box.centerx, box.y + 26), anchor="midtop")
-        ui.glow_text(surf, a, f"{s.total:.0f}", 130, (box.centerx, box.y + 70), anchor="midtop")
+        ui.glow_text(surf, a, "SCORE", 36, (box.centerx, box.y + 18), anchor="midtop")
+        ui.glow_text(surf, a, f"{s.total:.0f}", 100, (box.centerx, box.y + 50), anchor="midtop")
         for i in range(3):
-            ui.star(surf, (box.centerx - 110 + i * 110, box.y + 250), 42, i < s.stars)
-        lines = [f"100 x {opt.avg_waiting:.2f} / {rec.player.avg_waiting:.2f} (capped) = {s.base:.1f}",
-                 f"- deaths beyond optimal: {s.death_deduction:.0f}",
-                 f"- starvation beyond optimal: {s.starvation_deduction:.0f}"]
-        for i, line in enumerate(lines):
-            ui.text(surf, a, line, 28, (box.centerx, box.y + 310 + i * 36), config.C_CREAM, anchor="midtop")
+            ui.star(surf, (box.centerx - 90 + i * 90, box.y + 196), 30, i < s.stars)
+        lines = [(f"Base   100 x {opt.avg_waiting:.2f} / {me.avg_waiting:.2f} (max 100)", f"{s.base:.1f}",
+                  config.C_CREAM)]
+        for d in s.deductions:
+            lines.append((f"{d.label}   {d.count} beyond optimal", f"-{d.points:.0f}" if d.points else "0",
+                          config.C_RED if d.points else config.C_GREY))
+        lines.append(("Final", f"{s.total:.1f}", config.C_GLOW))
+        lx, rx = box.x + 60, box.right - 60
+        y = box.y + 236
+        for i, (label, value, color) in enumerate(lines):
+            if i == len(lines) - 1:                     # a rule above the final line
+                y += 8
+                pygame.draw.line(surf, config.C_IRON_LIGHT, (lx, y - 5), (rx, y - 5), 2)
+            ui.text(surf, a, label, 26, (lx, y), color)
+            ui.text(surf, a, value, 26, (rx, y), color, anchor="topright")
+            y += 30
 
-        # Gantt charts on one shared time scale
-        length = max(used_length(rec.player.timeline), used_length(opt.timeline), 1)
-        ui.gantt(surf, a, L["gantt_player"], rec.player.timeline, length, title=f"{who}  (your run)")
+        # Gantt strips on one shared time axis (walking = grey, colours = the bed plaques)
+        length = max(used_length(me.timeline), used_length(opt.timeline), 1)
+        ui.gantt(surf, a, L["gantt_player"], me.timeline, length, title=f"{who}  (your run)")
         ui.gantt(surf, a, L["gantt_optimal"], opt.timeline, length, title=f"{opt.algorithm}  (optimal)")
-        ui.button(surf, a, self.next_rect, "CONTINUE  >", self.app.mouse_pos(), self.t, green=True)
+        mouse = self.app.mouse_pos()
+        ui.button(surf, a, self.buttons["menu"], "MENU", mouse, self.t)
+        ui.button(surf, a, self.buttons["retry"], "RETRY WAVE", mouse, self.t)
+        ui.button(surf, a, self.buttons["next"], "NEXT  >", mouse, self.t, green=True)

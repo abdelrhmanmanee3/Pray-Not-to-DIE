@@ -48,3 +48,21 @@ def test_final_ranking_orders_by_wait_then_turnaround_then_deaths():
     sjf = next(t for t in ranking if t.algorithm == "SJF")
     you = run.player_totals()
     assert (you.avg_waiting, you.deaths) == (sjf.avg_waiting, sjf.deaths)   # the player played SJF
+
+
+def test_both_modes_see_identical_waves_for_the_same_seed():
+    watch, play = RunState(seed=42, mode=config.MODE_WATCH), RunState(seed=42, mode=config.MODE_PLAY)
+    for w in range(1, config.TOTAL_WAVES + 1):
+        watch.wave = play.wave = w
+        key = lambda run: [(p.id, p.arrival, p.burst, p.priority, p.deadline) for p in run.patients()]
+        assert key(watch) == key(play)
+        assert watch.characters() == play.characters()
+
+
+def test_mode2_preemption_only_in_later_waves():
+    run = RunState(seed=1)
+    allowed = []
+    for w in range(1, config.TOTAL_WAVES + 1):
+        run.wave = w
+        allowed.append(run.preemption_allowed)
+    assert allowed == [w >= config.MODE2_PREEMPTION_FROM_WAVE for w in range(1, config.TOTAL_WAVES + 1)]

@@ -16,6 +16,7 @@ from core.metrics import compute, patient_metrics
 from core.patient import priority_to_pips
 from core.schedulers import SJF, SRTF, PlayerChoice, all_schedulers
 from game import sprites, ui
+from game.app import set_cursor
 from game.clock import SimClock
 from game.map_view import MapView
 from game.states.base import State
@@ -55,6 +56,12 @@ class SimState(State):
             self.clock.paused = True       # time starts with the player's first pick
         self.show_hint = config.MODE2_HINT_DEFAULT
         self.hint_id = None                            # Mode 2: optimal algorithm's pick right now
+        self.toast, self.toast_left = "", 0.0          # message for an invalid click
+        self.hand_cursor = False
+        self.menu_rect = pygame.Rect(L["pause_menu"])
+        bx, by, bw, bh = L["pause_button"]
+        self.resume_rect = pygame.Rect(self.menu_rect.x + bx, self.menu_rect.y + by, bw, bh)
+        self.hint_rect = self.resume_rect.move(0, L["pause_step"])
         self.map = MapView(self.assets)
         self.show_map_debug = False                    # F3
         bed_w = self.map.bed_rect(1).width
@@ -116,8 +123,8 @@ class SimState(State):
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_F3:
                 self.show_map_debug = not self.show_map_debug
-            elif event.key == pygame.K_SPACE:
-                self.clock.toggle_pause()
+            elif event.key in (pygame.K_SPACE, pygame.K_ESCAPE, pygame.K_p):
+                self.clock.toggle_pause()            # pausing opens the pause menu
             elif event.key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
                 self.clock.faster()
             elif event.key in (pygame.K_MINUS, pygame.K_KP_MINUS):
@@ -126,31 +133,59 @@ class SimState(State):
                 self.show_hint = not self.show_hint
             elif self.mode == config.MODE_PLAY and pygame.K_1 <= event.key <= pygame.K_8:
                 self.pick(event.key - pygame.K_1 + 1)
-        elif event.type == pygame.MOUSEBUTTONDOWN:
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if self.menu_open():
+                if self.resume_rect.collidepoint(event.pos):
+                    self.clock.paused = False
+                    return
+                if self.mode == config.MODE_PLAY and self.hint_rect.collidepoint(event.pos):
+                    self.show_hint = not self.show_hint
+                    return
+                if self.menu_rect.collidepoint(event.pos):
+                    return
             for i, r in enumerate(self.speed_rects):
-                if r.collidepoint(event.pos) and event.button == 1:
+                if r.collidepoint(event.pos):
                     if i == 0:
                         self.clock.toggle_pause()
                     else:
                         self.clock.set_speed(i - 1)
                     return
-            if self.mode == config.MODE_PLAY and event.button == 1:
+            if self.mode == config.MODE_PLAY:
                 for p in self.patients:
                     if self.bed_rect(p.id).collidepoint(event.pos):
                         self.pick(p.id)
 
+    def menu_open(self):
+        """The pause menu shows whenever time is paused, except while Mode 2
+        waits for the very first pick."""
+        return self.clock.paused and not self.waiting_first_pick() and self.finished_at is None
+
+    def waiting_first_pick(self):
+        return self.mode == config.MODE_PLAY and self.sim.t == 0
+
+    def say(self, text):
+        self.toast, self.toast_left = text, config.TOAST_SECONDS
+
     def pick(self, pid):
         """Mode 2: send the doctor to patient pid. If he is busy (treating or walking)
-        this is a preemption when config.MODE2_PREEMPTION allows it, else it only
-        queues who is next. The engine applies it at the next tick."""
+        this is a preemption when the wave allows it (MODE2_PREEMPTION_FROM_WAVE),
+        else it only queues who is next. The engine applies it at the next tick."""
         p = next((q for q in self.patients if q.id == pid), None)
-        if p is None or self.state_of(p) not in ("waiting", "treating"):
+        st = self.state_of(p) if p else "absent"
+        problem = {"absent": f"Bed {pid} is empty (patient arrives at t={p.arrival})" if p else f"Bed {pid} is empty",
+                   "healed": f"P{pid} is already healed",
+                   "dead": f"P{pid} has died",
+                   "treating": f"The doctor is already treating P{pid}"}.get(st)
+        if problem:
+            self.say(problem)
             return
-        self.player.next_id = pid
         busy = self.sim.current is not None or self.sim.switch_left > 0
-        self.player.interrupt = busy and config.MODE2_PREEMPTION
-        if self.sim.t == 0:
+        self.player.decide(self.sim.t, pid, interrupt=busy and self.run.preemption_allowed)
+        if self.waiting_first_pick():
             self.clock.paused = False      # first pick starts the wave
+
+    def choosable(self, p):
+        return self.state_of(p) == "waiting"
 
     # ------------------------------------------------------------ update
     def update(self, dt):
@@ -162,6 +197,13 @@ class SimState(State):
                 self.sim.step(self.player)
         self.consume_events()
         self.update_hint()
+        self.toast_left = max(0.0, self.toast_left - dt)
+        if self.mode == config.MODE_PLAY:             # hand pointer over beds that can be chosen
+            mouse = self.app.mouse_pos()
+            hand = any(self.choosable(p) and self.bed_rect(p.id).collidepoint(mouse) for p in self.patients)
+            if hand != self.hand_cursor:
+                self.hand_cursor = hand
+                set_cursor(hand)
         for spr in self.sprites.values():
             spr.update(dt)
         self.animate_doctor(dt)
@@ -175,7 +217,7 @@ class SimState(State):
             # the queue plus anyone arriving at the tick about to run (e.g. before the first pick)
             queue = list(self.sim.ready) + [p for p in self.patients
                                             if p.arrival == self.sim.t and p not in self.sim.ready]
-            best = (SRTF() if config.MODE2_PREEMPTION else SJF()).select(queue, self.sim.current)
+            best = (SRTF() if self.run.preemption_allowed else SJF()).select(queue, self.sim.current)
             self.hint_id = best.id if best is not None else None
 
     def consume_events(self):
@@ -263,7 +305,7 @@ class SimState(State):
                 metrics = compute(self.result)
             else:
                 metrics = compute(self.sim.finish(PlayerChoice.name))
-                self.preemptive = self.sim.preemptions > 0     # any interrupt -> compare with SRTF
+                self.preemptive = self.run.preemption_allowed   # preemptive wave -> compare with SRTF
             self.run.record(metrics, self.algorithm, self.preemptive)
             self.app.change("RESULTS")
 
@@ -293,9 +335,9 @@ class SimState(State):
         rx = x - row_w // 2
         plaque = pygame.Rect(rx, top - 30, 22, 22)
         edge = {"healed": config.C_GREEN, "dead": config.C_RED}.get(st, config.C_GLOW)
-        pygame.draw.rect(surf, config.C_WOOD_DARK, plaque, border_radius=4)
+        pygame.draw.rect(surf, ui.patient_color(p.id), plaque, border_radius=4)   # same colour as the Gantt
         pygame.draw.rect(surf, edge, plaque, 2, border_radius=4)
-        ui.text(surf, a, str(p.id), 20, plaque.center, config.C_CREAM, anchor="center")
+        ui.text(surf, a, str(p.id), 20, plaque.center, (20, 14, 10), anchor="center")
         ui.gems(surf, rx + 26, top - 24, priority_to_pips(p.priority), size=g, gap=2)
         box_text = None
         if st == "absent":
@@ -389,17 +431,30 @@ class SimState(State):
         ui.glow_text(surf, a, f"t = {int(self.now)} / {config.WAVE_LENGTH}", 30, (400, cy), config.C_GLOW,
                      anchor="midleft")
         if self.mode == config.MODE_PLAY:
-            busy = "interrupts" if config.MODE2_PREEMPTION else "queues next"
-            hint = (f"Click bed / 1-8: send doctor (while busy: {busy})    "
-                    f"H hint: {'on' if self.show_hint else 'off'}    SPACE pause")
+            busy = "interrupts" if self.run.preemption_allowed else "queues next"
+            hint = f"Click bed / 1-8: send doctor (while busy: {busy})    ESC pause menu"
         else:
-            hint = "SPACE pause    + / - speed    F3 map debug"
+            hint = "ESC pause    + / - speed    F3 map debug"
         ui.text(surf, a, hint, 22, (620, cy), config.C_CREAM, anchor="midleft")
         mouse = self.app.mouse_pos()
         labels = ["PAUSE"] + [f"{s}x" for s in config.SPEEDS]
         for i, (r, label) in enumerate(zip(self.speed_rects, labels)):
             active = self.clock.paused if i == 0 else (not self.clock.paused and self.clock.speed_index == i - 1)
             ui.signboard(surf, a, r, label, 26, hover=r.collidepoint(mouse), selected=active, chains=False)
+
+    def draw_pause_menu(self, surf):
+        a = self.assets
+        ui.wood(surf, self.menu_rect)
+        ui.glow_text(surf, a, "PAUSED", 56, (self.menu_rect.centerx, self.menu_rect.y + 30), anchor="midtop")
+        mouse = self.app.mouse_pos()
+        ui.signboard(surf, a, self.resume_rect, "RESUME", 32, hover=self.resume_rect.collidepoint(mouse),
+                     chains=False)
+        if self.mode == config.MODE_PLAY:
+            label = f"HINT: {'ON' if self.show_hint else 'OFF'}"
+            ui.signboard(surf, a, self.hint_rect, label, 32, hover=self.hint_rect.collidepoint(mouse),
+                         selected=self.show_hint, chains=False)
+            ui.text(surf, a, "Hint = who the optimal algorithm would pick", 20,
+                    (self.menu_rect.centerx, self.hint_rect.bottom + 14), config.C_GREY, anchor="midtop")
 
     def draw(self, surf):
         self.map.draw_background(surf)
@@ -413,8 +468,15 @@ class SimState(State):
         self.draw_stats(surf)
         ui.gantt(surf, self.assets, L["gantt"], self.timeline, config.WAVE_LENGTH, title="GANTT (live)", now=self.now)
         self.draw_controls(surf)
-        if self.clock.paused:
-            msg = "PICK A PATIENT TO START" if self.mode == config.MODE_PLAY and self.sim.t == 0 else "PAUSED"
-            ui.glow_text(surf, self.assets, msg, 80, L["center_msg"], anchor="center")
+        if self.clock.paused and self.waiting_first_pick():
+            ui.glow_text(surf, self.assets, "PICK A PATIENT TO START", 80, L["center_msg"], anchor="center")
+        if self.menu_open():
+            self.draw_pause_menu(surf)
+        if self.toast_left > 0:
+            img = self.assets.font(26).render(self.toast, True, config.C_CREAM)
+            box = img.get_rect(midtop=L["toast"]).inflate(36, 18)
+            pygame.draw.rect(surf, (40, 16, 16), box, border_radius=8)
+            pygame.draw.rect(surf, config.C_RED, box, 3, border_radius=8)
+            surf.blit(img, img.get_rect(center=box.center))
         if self.finished_at is not None:
             ui.glow_text(surf, self.assets, "WAVE OVER", 80, L["center_msg"], config.C_GLOW, anchor="center")

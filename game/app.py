@@ -11,6 +11,15 @@ from game.assets import Assets
 MOUSE_EVENTS = (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION)
 
 
+def set_cursor(hand):
+    """Hand pointer over clickable things, arrow elsewhere (ignored where the
+    system has no cursors, e.g. the headless test driver)."""
+    try:
+        pygame.mouse.set_system_cursor(pygame.SYSTEM_CURSOR_HAND if hand else pygame.SYSTEM_CURSOR_ARROW)
+    except pygame.error:
+        pass
+
+
 class App:
     def __init__(self):
         pygame.init()
@@ -29,6 +38,7 @@ class App:
     def change(self, name, **kwargs):
         from game.states import STATES       # imported here: states import App helpers
         self.state = STATES[name](self, **kwargs)
+        set_cursor(False)                    # every screen starts with the normal arrow
         self.state_name = name
 
     def start_run(self):

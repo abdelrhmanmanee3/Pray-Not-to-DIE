@@ -153,7 +153,9 @@ def gantt(surf, assets, rect, timeline, length, title=None, now=None, label_ever
     pygame.draw.rect(surf, (24, 20, 28), bar)
     length = max(1, length)
     cell = bar.w / length
-    shown = len(timeline) if now is None else min(len(timeline), int(math.ceil(now)))
+    shown = min(len(timeline), length)                # ticks past the axis are not drawn
+    if now is not None:
+        shown = min(shown, int(math.ceil(now)))
     for t in range(shown):
         pid = timeline[t]
         x0 = bar.x + int(t * cell)

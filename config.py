@@ -39,9 +39,15 @@ OPTIMAL_NON_PREEMPTIVE = "SJF"
 OPTIMAL_PREEMPTIVE = "SRTF"
 # Deductions only count what the optimal algorithm would have avoided on the
 # same patients (some deaths are unavoidable with these patient mixes).
+# Deductions count only what goes beyond the optimal run on the same patients
+# (user decision: playing exactly like SJF/SRTF always scores 100).
 DEATH_PENALTY = 10             # per death beyond the optimal run's deaths
-STARVATION_THRESHOLD = 12      # a survivor who waited longer than this starved
+STARVATION_LIMIT = 12          # a survivor who waited longer than this starved
 STARVATION_PENALTY = 5         # per starved survivor beyond the optimal run's count
+CRITICAL_PRIORITY = 1          # PR 1 = most urgent (5 gems) = critical
+CRITICAL_PENALTY = 5           # per critical patient left waiting while a less urgent one
+                               # was treated, beyond the optimal run's count
+SCORE_FLOOR = 0                # a wave score never goes below this
 STAR_THRESHOLDS = (90, 70, 50) # 3, 2, 1 stars
 
 # "Most efficient algorithm" on the final screen: lowest value wins,
@@ -143,9 +149,11 @@ ALGORITHMS = [  # (engine name, button title, description, preemptive)
 ]
 MODE_WATCH = "watch"           # Mode 1: the chosen algorithm runs automatically
 MODE_PLAY = "play"             # Mode 2: the player picks who is treated
-MODE2_PREEMPTION = True        # Mode 2: clicking a bed while the doctor is busy interrupts him
-                               # (False: the click only queues who is next)
-MODE2_HINT_DEFAULT = False     # Mode 2: show the optimal algorithm's next choice (toggle with H)
+MODE2_PREEMPTION_FROM_WAVE = 3 # Mode 2: from this wave on, clicking a bed while the doctor is
+                               # busy interrupts him (preemptive, compared with SRTF); earlier
+                               # waves only queue who is next (non-preemptive, compared with SJF)
+MODE2_HINT_DEFAULT = False     # Mode 2: show the optimal algorithm's next choice (pause menu / H)
+TOAST_SECONDS = 1.6            # how long an invalid-click message stays
 
 # --------------------------------------------------------------------------
 # Colours
@@ -198,7 +206,8 @@ LAYOUT = {
         "algo_origin": (40, 812), "algo_size": (352, 150), "algo_gap": 15,
         "bottom": (0, 980, 1920, 100),
         "hint": (40, 996),
-        "mode": (700, 992, 560, 70),
+        "mode_watch": (680, 992, 330, 70),    # Mode 1 sign, Mode 2 sign next to it
+        "mode_play": (1025, 992, 330, 70),
         "start_now": (1560, 992, 320, 70),
     },
     "sim": {                              # HUD over the map (screen pixels); kept off the rooms
@@ -208,6 +217,10 @@ LAYOUT = {
         "stats": (1625, 80, 285, 835),    # right edge of the map is grass
         "gantt": (20, 925, 1590, 145),    # bottom edge of the map is grass
         "center_msg": (960, 540),         # PAUSED / WAVE OVER
+        "toast": (960, 430),              # short message for an invalid click (midtop, corridor wall)
+        "pause_menu": (330, 440, 500, 330),   # over the reception: no beds there
+        "pause_button": (60, 115, 380, 64),   # RESUME, offset inside the pause menu; HINT below it
+        "pause_step": 80,
         "bed_label_gems": 9,              # gem size above each bed
     },
     "results": {
@@ -216,7 +229,9 @@ LAYOUT = {
         "score": (960, 130, 900, 430),
         "gantt_player": (60, 600, 1800, 160),
         "gantt_optimal": (60, 790, 1800, 160),
-        "continue": (1560, 992, 320, 70),
+        "menu": (60, 992, 260, 70),
+        "retry": (1180, 992, 340, 70),
+        "next": (1560, 992, 300, 70),
     },
     "summary": {
         "title": (960, 40),

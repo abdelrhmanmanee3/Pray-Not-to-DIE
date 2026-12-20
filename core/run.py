@@ -68,6 +68,11 @@ class RunState:
         return generate_wave(self.wave, self.wave_seed)
 
     @property
+    def preemption_allowed(self) -> bool:
+        """Mode 2: may the player interrupt the doctor in this wave? (later waves only)"""
+        return self.wave >= config.MODE2_PREEMPTION_FROM_WAVE
+
+    @property
     def travel(self):
         """Doctor walking time between beds on the hospital map (the context-switch cost)."""
         return HospitalMap().walk_ticks

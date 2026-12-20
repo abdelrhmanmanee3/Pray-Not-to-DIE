@@ -4,7 +4,7 @@ Every algorithm is a sort key. Ties always resolve to the earlier arrival,
 then the lower patient number, so the key is a total order.
 `preemptive` decides whether the running patient may be replaced by a better one.
 """
-from typing import List, Optional
+from typing import List, NamedTuple, Optional
 
 from core.patient import Patient
 
@@ -64,6 +64,13 @@ def all_schedulers() -> List[Scheduler]:
     return [FCFS(), SJF(), SRTF(), Priority(), PreemptivePriority()]
 
 
+class Decision(NamedTuple):
+    """One click in Mode 2: at tick t the player sent the doctor to patient_id."""
+    t: int
+    patient_id: int
+    interrupt: bool
+
+
 class PlayerChoice(Scheduler):
     """Mode 2: the player is the short-term scheduler.
 
@@ -75,6 +82,13 @@ class PlayerChoice(Scheduler):
     def __init__(self):
         self.next_id: Optional[int] = None   # patient picked to be treated next
         self.interrupt = False               # True = preempt the running patient now
+        self.decisions: List[Decision] = []  # the player log: every click, in order
+
+    def decide(self, t: int, patient_id: int, interrupt: bool) -> None:
+        """Record a click made before tick t is simulated; select() applies it."""
+        self.decisions.append(Decision(t, patient_id, interrupt))
+        self.next_id = patient_id
+        self.interrupt = interrupt
 
     def select(self, ready, current):
         pick = next((p for p in ready if p.id == self.next_id), None)

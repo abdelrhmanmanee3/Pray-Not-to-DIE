@@ -35,7 +35,8 @@ class InspectState(State):
         self.algo_rects = [pygame.Rect(ox + i * (w + L["algo_gap"]), oy, w, h)
                            for i in range(len(config.ALGORITHMS))]
         self.start_rect = pygame.Rect(L["start_now"])
-        self.mode_rect = pygame.Rect(L["mode"])
+        self.mode_rects = {config.MODE_WATCH: pygame.Rect(L["mode_watch"]),
+                           config.MODE_PLAY: pygame.Rect(L["mode_play"])}
 
     # ------------------------------------------------------------ input
     def start_wave(self):
@@ -43,16 +44,17 @@ class InspectState(State):
 
     def handle(self, event):
         if event.type == pygame.KEYDOWN:
-            if pygame.K_1 <= event.key <= pygame.K_5:
+            if pygame.K_1 <= event.key <= pygame.K_5 and self.run.mode == config.MODE_WATCH:
                 self.run.algorithm_index = event.key - pygame.K_1
             elif event.key == pygame.K_m:
                 self.toggle_mode()
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             for i, r in enumerate(self.algo_rects):
-                if r.collidepoint(event.pos):
+                if r.collidepoint(event.pos) and self.run.mode == config.MODE_WATCH:
                     self.run.algorithm_index = i
-            if self.mode_rect.collidepoint(event.pos):
-                self.toggle_mode()
+            for mode, r in self.mode_rects.items():
+                if r.collidepoint(event.pos):
+                    self.run.mode = mode
             if self.start_rect.collidepoint(event.pos):
                 self.start_wave()
 
@@ -133,10 +135,14 @@ class InspectState(State):
 
     def draw_algorithms(self, surf):
         a = self.assets
-        ui.glow_text(surf, a, "CHOOSE YOUR ALGORITHM", 36, L["algo_label"])
-        ui.text(surf, a, "Press 1-5 or click a sign", 26, L["algo_hint"], config.C_CREAM, anchor="topright")
         mouse = self.app.mouse_pos()
         watch = self.run.mode == config.MODE_WATCH
+        if watch:
+            ui.glow_text(surf, a, "CHOOSE YOUR ALGORITHM", 36, L["algo_label"])
+            ui.text(surf, a, "Press 1-5 or click a sign", 26, L["algo_hint"], config.C_CREAM, anchor="topright")
+        else:
+            ui.glow_text(surf, a, "MODE 2: YOU ARE THE SCHEDULER", 36, L["algo_label"])
+            ui.text(surf, a, "Algorithms are off in Mode 2", 26, L["algo_hint"], config.C_GREY, anchor="topright")
         for i, (rect, (_, title, desc, pre)) in enumerate(zip(self.algo_rects, config.ALGORITHMS)):
             selected = watch and i == self.run.algorithm_index
             for cx in (rect.left + 30, rect.right - 30):          # hanging chains
@@ -169,9 +175,14 @@ class InspectState(State):
             shade = pygame.Surface(row.size, pygame.SRCALPHA)
             shade.fill((10, 8, 16, 235))
             surf.blit(shade, row)
-            ui.glow_text(surf, a, "YOU ARE THE DOCTOR: click a bed to send him there (while busy: interrupts)"
-                         if config.MODE2_PREEMPTION else "YOU ARE THE DOCTOR: click a bed to choose who is next",
-                         28, row.center, anchor="center")
+            if self.run.preemption_allowed:
+                lines = ("Click a bed (or 1-8) to send the doctor there.",
+                         "This wave you MAY interrupt him: compared with SRTF.")
+            else:
+                lines = ("Click a bed (or 1-8) to send the doctor there.",
+                         "This wave you cannot interrupt him: compared with SJF.")
+            for i, line in enumerate(lines):
+                ui.glow_text(surf, a, line, 30, (row.centerx, row.centery - 22 + i * 44), anchor="center")
 
     def draw_bottom(self, surf):
         a = self.assets
@@ -180,9 +191,12 @@ class InspectState(State):
         ui.text(surf, a, "The wave starts automatically when the timer ends.", 24, (hx, hy), config.C_CREAM)
         ui.text(surf, a, "Priority: PR 1 = most urgent (5 gems), PR 5 = least (1 gem).", 24, (hx, hy + 32), config.C_CREAM)
         mouse = self.app.mouse_pos()
-        label = "MODE: WATCH THE DOCTOR  [M]" if self.run.mode == config.MODE_WATCH \
-            else "MODE: YOU'RE THE DOCTOR  [M]"
-        ui.signboard(surf, a, self.mode_rect, label, 30, hover=self.mode_rect.collidepoint(mouse), chains=False)
+        labels = {config.MODE_WATCH: "WATCH THE DOCTOR", config.MODE_PLAY: "YOU'RE THE DOCTOR"}
+        for mode, r in self.mode_rects.items():
+            ui.signboard(surf, a, r, labels[mode], 28, hover=r.collidepoint(mouse),
+                         selected=self.run.mode == mode, chains=False)
+        ui.text(surf, a, "M: switch mode", 20, (self.mode_rects[config.MODE_PLAY].right + 12, hy + 46),
+                config.C_GREY, anchor="midleft")
         hover = self.start_rect.collidepoint(mouse)
         ui.glow_rect(surf, self.start_rect, config.C_GREEN, 0.9 + (0.6 if hover else 0.3) * ui.pulse(self.t))
         pygame.draw.rect(surf, config.C_GREEN_DARK, self.start_rect, border_radius=8)

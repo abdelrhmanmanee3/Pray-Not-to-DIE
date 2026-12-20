@@ -46,10 +46,11 @@ class WaveMetrics:
     avg_turnaround: float
     avg_response: float
     deaths: int
-    starved: int                        # survivors who waited longer than STARVATION_THRESHOLD
+    starved: int                        # survivors who waited longer than STARVATION_LIMIT
     gantt: List[GanttBlock]
     timeline: list
     switch_ticks: int = 0               # context-switch ticks (doctor walking), CPU did no work
+    ignored_critical: int = 0           # critical patients who waited while a less urgent one was treated
 
 
 def patient_metrics(p: Patient) -> PatientMetrics:
@@ -94,8 +95,25 @@ def compute(result: WaveResult) -> WaveMetrics:
         avg_turnaround=_avg(m.turnaround for m in per),
         avg_response=_avg(m.response for m in per),
         deaths=sum(m.died for m in per),
-        starved=sum(1 for m in per if not m.died and m.waiting > config.STARVATION_THRESHOLD),
+        starved=sum(1 for m in per if not m.died and m.waiting > config.STARVATION_LIMIT),
         gantt=gantt_blocks(result.timeline),
         timeline=list(result.timeline),
         switch_ticks=result.timeline.count(SWITCH),
+        ignored_critical=ignored_critical(per, result.timeline),
     )
+
+
+def ignored_critical(per: List[PatientMetrics], timeline) -> int:
+    """How many critical patients (priority CRITICAL_PRIORITY) were left waiting in
+    the ready queue during a tick in which a LESS urgent patient was treated.
+    (Priority inversion from the player's point of view.)"""
+    prio = {m.id: m.priority for m in per}
+    ignored = set()
+    for t, pid in enumerate(timeline):
+        if not isinstance(pid, int):
+            continue                                   # idle or walking: nobody is preferred
+        for m in per:
+            waiting_now = m.arrival <= t < m.end and m.id != pid
+            if m.priority == config.CRITICAL_PRIORITY and waiting_now and prio[pid] > m.priority:
+                ignored.add(m.id)
+    return len(ignored)
