@@ -56,7 +56,7 @@ class Audio:
         s = self.settings
         if s["muted"] or not config.FX["music"]:
             return 0.0
-        return s["master"] * s["music"]
+        return s["master"] * s["music"] * config.SOUND_GAIN.get(self.current_music, 1.0)
 
     def apply_volumes(self):
         """Call after a settings change: running music and loops follow at once."""
@@ -98,6 +98,7 @@ class Audio:
     def music(self, name):
         if name == self.current_music:
             return
+        old_path = self.music_files.get(self.current_music)
         self.current_music = name
         self.history.append(name)
         if not self.ok:
@@ -105,6 +106,9 @@ class Audio:
         path = self.music_files.get(name)
         if path is None:
             pygame.mixer.music.fadeout(config.MUSIC_FADE_MS)
+            return
+        if path == old_path and pygame.mixer.music.get_busy():
+            pygame.mixer.music.set_volume(self.music_volume())   # same song: keep playing
             return
         try:
             pygame.mixer.music.load(path)

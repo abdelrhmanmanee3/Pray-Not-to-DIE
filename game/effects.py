@@ -139,8 +139,8 @@ class FloatText:
 
     def __init__(self, assets, text, pos, color):
         font = assets.font(28, bold=True)
-        img = font.render(text, True, color)
-        edge = font.render(text, True, (16, 10, 10))
+        img = font.render(text, config.FONT_ANTIALIAS, color)
+        edge = font.render(text, config.FONT_ANTIALIAS, (16, 10, 10))
         # bake a 2 px dark outline once, so the word reads on any floor colour
         self.img = pygame.Surface((img.get_width() + 4, img.get_height() + 4), pygame.SRCALPHA)
         for dx in (0, 2, 4):

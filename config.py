@@ -91,10 +91,15 @@ EFFICIENCY_ORDER = ("avg_waiting", "avg_turnaround", "deaths")
 # --------------------------------------------------------------------------
 TITLE = "Pray Not to DIE"
 INTERNAL_SIZE = (1920, 1080)   # everything is drawn at this size, then scaled
-WINDOW_SIZE = (1280, 720)      # starting window size (resizable)
+WINDOW_SIZE = (1280, 720)      # starting window, times the Windows scaling (125% -> 1600x900)
+WINDOW_SCREEN_FILL = 0.9       # ...but never more than this share of the screen
+DPI_AWARE = True               # Windows: use real screen pixels; without it Windows stretches
+                               # the whole game on screens set to 125%/150% scaling (blurry)
 FPS = 60
 FIXED_DT = 1 / 60              # fixed update step in seconds
-SMOOTH_SCALING = True          # smoothscale when the window is not 1920x1080
+SMOOTH_SCALING = True          # smoothscale for odd window sizes; exact 2x/3x is always
+                               # drawn with hard pixels (nearest-neighbour), which is sharper
+FONT_ANTIALIAS = False         # False = hard pixel edges, right for a pixel font
 
 # --------------------------------------------------------------------------
 # Assets
@@ -104,8 +109,11 @@ ASSET_DIR = os.path.join(ROOT_DIR, "assets")
 SAVE_FILE = os.path.join(ROOT_DIR, "save.json")   # the run in progress (deleted when it ends)
 FONT_FILE = "fonts/Jersey10-Regular.ttf"     # Jersey 10, OFL 1.1, see assets/fonts/OFL.txt
 FONT_SCALE = 1.3                             # Jersey 10 runs small: sizes in code are scaled by this
-MENU_BACKGROUND = "Launch screen.jpeg"
-MAP_IMAGE = "map/hospital_map.jpeg"          # SIM background; LAYOUT["map"] uses its pixels
+MENU_BACKGROUND = "launch_screen.png"        # 2x upscale (2752x1536); drawn at INTERNAL_SIZE, so
+                                             # LAYOUT["menu"] click zones (1920x1080 px) need no edits
+MAP_IMAGE = "map/hospital_map_up.png"        # SIM background: 2x upscale (2688x1512) of the old
+                                             # 1344x756 map. LAYOUT["map"] keeps the OLD 1344x756
+                                             # pixel space, so any same-picture upscale needs no layout edits.
 
 # Magenta key-out for AI sheets with a #FF00FF background.
 KEY_COLOR = (255, 0, 255)
@@ -216,21 +224,24 @@ REAPER_FULL_LOSS = 0.5         # eyes fully close when this share of the run's p
 # simply silent (listed once in the console). Sources must go in CREDITS.md.
 AUDIO_DIR = "audio"
 SOUNDS = {                     # name used in code -> file in assets/audio
-    "menu_music": "menu_music.ogg",      # loop
-    "wave_music": "wave_music.ogg",      # loop
-    "click": "ui_click.wav",
-    "hover": "ui_hover.wav",
-    "select": "bed_select.wav",          # Mode 2: a patient was chosen
-    "footstep": "footstep.wav",          # doctor walking (quiet)
-    "treatment": "treatment_loop.wav",   # loops while the doctor treats someone
-    "heal": "heal_chime.wav",
-    "death": "death_toll.wav",           # short bell
-    "wave_win": "wave_win.wav",
-    "wave_fail": "wave_fail.wav",
-    "tick": "countdown_tick.wav",        # inspect timer, last seconds
+    "menu_music": "beepbox_song.wav",    # loop (same song on every screen for now)
+    "wave_music": "beepbox_song.wav",    # loop; same file = keeps playing, no restart
+    "click": "ui_click.ogg",             # Kenney Interface Sounds: click_002
+    "hover": "ui_hover.ogg",             # Kenney Interface Sounds: select_008
+    "select": "bed_select.ogg",          # Mode 2: a patient was chosen (select_007)
+    "footstep": "footstep.ogg",          # doctor walking, quiet (Kenney RPG Audio: footstep09)
+    "treatment": "treatment_loop.wav",   # loops while treating (glass_001 + silence, 1.2 s)
+    "heal": "heal_chime.ogg",            # Kenney Interface Sounds: confirmation_001
+    "death": "death_toll.ogg",           # Kenney Interface Sounds: error_004
+    "wave_win": "wave_win.ogg",          # Kenney Music Jingles: jingles_NES12
+    "wave_fail": "wave_fail.ogg",        # Kenney Music Jingles: jingles_NES11
+    "tick": "countdown_tick.ogg",        # inspect timer, last seconds (tick_001)
 }
 MUSIC = ("menu_music", "wave_music")   # streamed and looped with pygame.mixer.music
-SOUND_GAIN = {"footstep": 0.35, "hover": 0.4, "treatment": 0.5, "tick": 0.7}   # per sound, 0-1
+SOUND_GAIN = {"click": 0.5, "hover": 0.25, "select": 0.5, "footstep": 0.35,   # per sound, 0-1:
+              "treatment": 0.3, "heal": 0.5, "death": 0.55, "tick": 0.5,     # kept a little above
+              "wave_win": 0.8, "wave_fail": 0.8,                             # the quiet music
+              "menu_music": 0.45, "wave_music": 0.45}   # background song kept quiet under the effects
 STATE_MUSIC = {"MENU": "menu_music", "INSPECT": "menu_music", "RESULTS": "menu_music",
                "WAVE_SUMMARY": "menu_music", "VICTORY": "menu_music", "GAME_OVER": "menu_music",
                "SIM": "wave_music"}  # screens not listed keep whatever is playing
@@ -402,7 +413,7 @@ LAYOUT = {
     # Hospital map, in MAP IMAGE PIXELS (1344x756), not screen pixels: the game
     # scales them to 1920x1080 when drawing. F3 on the SIM screen draws all of this.
     "map": {
-        "image_size": (1344, 756),
+        "image_size": (1344, 756),       # coordinate space, NOT the file size (file is 2x this)
         "rooms": {                       # (x, y, w, h)
             "office": (215, 95, 295, 185),
             "ward_middle": (545, 82, 290, 195),         # beds 7-8

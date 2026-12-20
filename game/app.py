@@ -14,6 +14,41 @@ from game.settings import load_settings, save_settings
 MOUSE_EVENTS = (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION)
 
 
+def make_dpi_aware():
+    """Windows only: ask for real screen pixels. Without this, on a screen set
+    to 125% scaling Windows hands pygame a smaller fake screen and stretches
+    the finished picture up, which blurs everything. Must run before pygame.init."""
+    if not config.DPI_AWARE:
+        return
+    try:
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)     # per-monitor aware
+    except (AttributeError, OSError):
+        pass                                               # not Windows, or too old: no-op
+
+
+def system_scale():
+    """Windows display scaling as a factor (125% -> 1.25); 1.0 elsewhere."""
+    try:
+        import ctypes
+        return ctypes.windll.user32.GetDpiForSystem() / 96
+    except (AttributeError, OSError):
+        return 1.0
+
+
+def window_size():
+    """Starting window: WINDOW_SIZE times the Windows scaling, so it looks the
+    same size on every screen, but never more than WINDOW_SCREEN_FILL of it."""
+    w, h = config.WINDOW_SIZE
+    k = system_scale() if config.DPI_AWARE else 1.0
+    try:
+        sw, sh = pygame.display.get_desktop_sizes()[0]
+        k = min(k, sw * config.WINDOW_SCREEN_FILL / w, sh * config.WINDOW_SCREEN_FILL / h)
+    except (pygame.error, IndexError):
+        pass
+    return int(w * k), int(h * k)
+
+
 def set_cursor(hand):
     """Hand pointer over clickable things, arrow elsewhere (ignored where the
     system has no cursors, e.g. the headless test driver)."""
@@ -25,17 +60,20 @@ def set_cursor(hand):
 
 class App:
     def __init__(self):
+        make_dpi_aware()
         pygame.init()
         pygame.display.set_caption(config.TITLE)
-        self.window = pygame.display.set_mode(config.WINDOW_SIZE, pygame.RESIZABLE)
+        self.window_size = window_size()
+        self.window = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
         self.fullscreen = False
         self.screen = pygame.Surface(config.INTERNAL_SIZE)
         self.assets = Assets()
         self.settings = load_settings()
         self.audio = Audio(self.settings)
         self.hover_rect = None       # button under the mouse (for the hover sound)
-        if self.settings["fullscreen"]:
-            self.toggle_fullscreen(save=False)
+        # The game always starts in a window; F11 (or Settings) switches to
+        # fullscreen while playing.
+        self.settings["fullscreen"] = False
         self.run = None              # core.run.RunState while a run is going on
         self.running = True
         self.state = None
@@ -155,7 +193,10 @@ class App:
         if r.size == self.screen.get_size():
             self.window.blit(self.screen, r)
         else:
-            scale = pygame.transform.smoothscale if config.SMOOTH_SCALING else pygame.transform.scale
+            iw, ih = config.INTERNAL_SIZE
+            exact = r.w % iw == 0 and r.h % ih == 0          # exactly 2x, 3x...: hard pixels
+            smooth = config.SMOOTH_SCALING and not exact
+            scale = pygame.transform.smoothscale if smooth else pygame.transform.scale
             self.window.blit(scale(self.screen, r.size), r)
         pygame.display.flip()
 
@@ -165,10 +206,10 @@ class App:
             if self.fullscreen:
                 self.window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
             else:
-                self.window = pygame.display.set_mode(config.WINDOW_SIZE, pygame.RESIZABLE)
+                self.window = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
         except pygame.error:
             self.fullscreen = not self.fullscreen
-            self.window = pygame.display.set_mode(config.WINDOW_SIZE, pygame.RESIZABLE)
+            self.window = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
         if save:
             self.set_setting("fullscreen", self.fullscreen)
 

@@ -81,6 +81,6 @@ class Assets:
         if surf is None:
             if len(self._texts) > 3000:
                 self._texts.clear()
-            surf = self.font(size, bold).render(str(text), True, color)
+            surf = self.font(size, bold).render(str(text), config.FONT_ANTIALIAS, color)
             self._texts[key] = surf
         return surf

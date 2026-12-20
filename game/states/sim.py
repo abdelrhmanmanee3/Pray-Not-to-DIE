@@ -552,7 +552,7 @@ class SimState(State):
         if self.menu_open():
             self.draw_pause_menu(surf)
         if self.toast_left > 0:
-            img = self.assets.font(26).render(self.toast, True, config.C_CREAM)
+            img = self.assets.font(26).render(self.toast, config.FONT_ANTIALIAS, config.C_CREAM)
             box = img.get_rect(midtop=L["toast"]).inflate(36, 18)
             pygame.draw.rect(surf, (40, 16, 16), box, border_radius=8)
             pygame.draw.rect(surf, config.C_RED, box, 3, border_radius=8)
