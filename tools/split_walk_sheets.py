@@ -1,7 +1,7 @@
 """Cut AI walk sheets into one PNG per frame for each patient.
 
 Usage (from the project folder):
-    python tools/split_walk_sheets.py <folder with the sheets> [--preview out.png]
+    python tools/split_walk_sheets.py source_art/walk_sheets [--preview out.png]
 
 Each sheet is named after its character (Baker.png, Grandma2.jpeg, ...; case and
 underscores are ignored when matching names in config.CHARACTERS). Rows are

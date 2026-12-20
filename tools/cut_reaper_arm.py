@@ -2,7 +2,7 @@
 config.REAPER_HAND_IMAGES.
 
 Usage (from the project folder):
-    python tools/cut_reaper_arm.py <sheet.png|jpeg>
+    python tools/cut_reaper_arm.py source_art/reaper_arm.jpeg
 
 Both frames are cropped with the same box so they line up when swapped, scaled
 to config.REAPER_HAND_HEIGHT, and the sleeve fades out towards the top-right
