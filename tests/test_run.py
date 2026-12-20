@@ -6,7 +6,7 @@ from core.run import RunState
 
 
 def play_wave(run, scheduler):
-    m = compute(run_wave(run.patients(), scheduler))
+    m = compute(run_wave(run.patients(), scheduler, travel=run.travel))
     return run.record(m, scheduler.name, scheduler.preemptive)
 
 

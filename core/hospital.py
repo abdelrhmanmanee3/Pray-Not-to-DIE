@@ -62,6 +62,16 @@ class HospitalMap:
     def bed_node(self, bed: int) -> str:
         return self.layout["beds"][bed]["node"]
 
+    def doctor_node(self, patient_id) -> str:
+        """Where the doctor stands for a patient (patient i lies in bed i); None = his desk."""
+        return self.layout["desk"] if patient_id is None else self.bed_node(patient_id)
+
+    def walk_ticks(self, from_id, to_id) -> int:
+        """Context-switch cost: ticks the doctor needs to walk from one patient's
+        bed (or the desk) to another's, at config.DOCTOR_SPEED map pixels per tick."""
+        length = self.path_length(self.doctor_node(from_id), self.doctor_node(to_id))
+        return max(1, math.ceil(length / config.DOCTOR_SPEED))
+
     def all_connected(self) -> bool:
         seen, todo = set(), [next(iter(self.points))]
         while todo:

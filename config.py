@@ -25,7 +25,6 @@ PRIORITY_PIPS_MAX = 5
 
 # Mode 2: when the player interrupts the running patient, the doctor loses this
 # many ticks switching patients (an OS context switch costs CPU time too).
-CONTEXT_SWITCH_TICKS = 1
 
 # --------------------------------------------------------------------------
 # Run, scoring and ranking
@@ -107,7 +106,7 @@ DOCTOR_ANIMS = {
     "facepalm":   (["26_facepalm"], 1),
     "running":    (["27_running_1", "28_running_2"], 6),
 }
-DOCTOR_WALK_SPEED = 600        # px per second at 1x
+DOCTOR_SPEED = 300             # map pixels per tick; walking time = context-switch cost
 
 PATIENT_SHEET_FRAMES = {"walk_down": (0, 4), "walk_left": (4, 4), "walk_right": (8, 4),
                         "walk_up": (12, 4), "idle": (16, 1), "sitting": (17, 1),
@@ -144,6 +143,9 @@ ALGORITHMS = [  # (engine name, button title, description, preemptive)
 ]
 MODE_WATCH = "watch"           # Mode 1: the chosen algorithm runs automatically
 MODE_PLAY = "play"             # Mode 2: the player picks who is treated
+MODE2_PREEMPTION = True        # Mode 2: clicking a bed while the doctor is busy interrupts him
+                               # (False: the click only queues who is next)
+MODE2_HINT_DEFAULT = False     # Mode 2: show the optimal algorithm's next choice (toggle with H)
 
 # --------------------------------------------------------------------------
 # Colours
@@ -165,6 +167,7 @@ C_RED = (220, 60, 50)
 C_BLUE = (110, 160, 240)
 C_GREY = (120, 116, 112)
 C_IDLE = (40, 38, 46)
+C_WALK = (150, 150, 150)       # Gantt: doctor walking (context switch)
 PIP_COLORS = {1: (70, 190, 90), 2: (70, 190, 90), 3: (235, 165, 50),
               4: (235, 120, 40), 5: (215, 50, 45)}
 PIP_EMPTY = (120, 110, 100)

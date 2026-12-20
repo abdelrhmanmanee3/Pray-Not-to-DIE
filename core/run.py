@@ -9,6 +9,7 @@ from typing import Dict, List, Optional
 
 import config
 from core.comparator import Comparison, compare, rank
+from core.hospital import HospitalMap
 from core.metrics import WaveMetrics
 from core.patient import Patient
 from core.scoring import Score, wave_score
@@ -66,6 +67,11 @@ class RunState:
     def patients(self) -> List[Patient]:
         return generate_wave(self.wave, self.wave_seed)
 
+    @property
+    def travel(self):
+        """Doctor walking time between beds on the hospital map (the context-switch cost)."""
+        return HospitalMap().walk_ticks
+
     def characters(self) -> Dict[int, str]:
         """Which bed art each patient of this wave uses (no repeats in a wave)."""
         rng = random.Random(self.wave_seed)
@@ -74,7 +80,7 @@ class RunState:
 
     def record(self, player: WaveMetrics, algorithm: str, preemptive: bool) -> WaveRecord:
         """Score the finished wave against the optimal run on the same patients."""
-        comparison = compare(self.patients())
+        comparison = compare(self.patients(), travel=self.travel)
         rec = WaveRecord(self.wave, self.mode, algorithm, preemptive, player, comparison,
                          wave_score(player, comparison.optimal(preemptive)))
         self.records.append(rec)

@@ -140,7 +140,7 @@ def patient_color(pid):
 
 
 def gantt(surf, assets, rect, timeline, length, title=None, now=None, label_every=5):
-    """Gantt strip. One cell per tick; idle = dark, context switch = striped.
+    """Gantt strip. One cell per tick; idle = dark, context switch (doctor walking) = grey.
     `length` = ticks shown (use the same for two charts you want to compare).
     `now` (float ticks) draws a time cursor and hides the future."""
     from core.engine import SWITCH          # pure constant, no pygame in core
@@ -164,12 +164,9 @@ def gantt(surf, assets, rect, timeline, length, title=None, now=None, label_ever
         if pid is None:
             pygame.draw.rect(surf, config.C_IDLE, r)
         elif pid == SWITCH:
-            pygame.draw.rect(surf, (90, 80, 40), r)
-            old_clip = surf.get_clip()
-            surf.set_clip(r)                              # stripes stay inside the cell
-            for sx in range(r.x - r.h, r.right, 10):
-                pygame.draw.line(surf, (200, 170, 60), (sx, r.bottom), (sx + r.h, r.top), 2)
-            surf.set_clip(old_clip)
+            pygame.draw.rect(surf, config.C_WALK, r)
+            if (t == 0 or timeline[t - 1] != SWITCH) and r.w >= 4:
+                text(surf, assets, "walk", 18, (x0 + 3, bar.centery), (40, 40, 40), anchor="midleft")
         else:
             pygame.draw.rect(surf, patient_color(pid), r)
             # print the id at the start of each block

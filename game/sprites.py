@@ -225,8 +225,10 @@ class DoctorSprite:
     def image(self):
         return self.anims[self.name].frame_at(self.t)
 
-    def draw(self, surf, feet):
+    def draw(self, surf, feet, flip=False):
         img = self.image()
+        if flip:
+            img = pygame.transform.flip(img, True, False)
         rect = img.get_rect(midbottom=feet)
         surf.blit(img, rect)
         return rect

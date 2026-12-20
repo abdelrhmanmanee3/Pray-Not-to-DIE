@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import List, NamedTuple, Optional, Union
 
 import config
-from core.engine import WaveResult
+from core.engine import SWITCH, WaveResult
 from core.patient import Patient, Status
 
 
@@ -49,6 +49,7 @@ class WaveMetrics:
     starved: int                        # survivors who waited longer than STARVATION_THRESHOLD
     gantt: List[GanttBlock]
     timeline: list
+    switch_ticks: int = 0               # context-switch ticks (doctor walking), CPU did no work
 
 
 def patient_metrics(p: Patient) -> PatientMetrics:
@@ -96,4 +97,5 @@ def compute(result: WaveResult) -> WaveMetrics:
         starved=sum(1 for m in per if not m.died and m.waiting > config.STARVATION_THRESHOLD),
         gantt=gantt_blocks(result.timeline),
         timeline=list(result.timeline),
+        switch_ticks=result.timeline.count(SWITCH),
     )

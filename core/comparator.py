@@ -40,5 +40,7 @@ def rank(items: list) -> list:
     return sorted(items, key=efficiency_key)
 
 
-def compare(patients: List[Patient], wave_length: int = config.WAVE_LENGTH) -> Comparison:
-    return Comparison({s.name: compute(run_wave(patients, s, wave_length)) for s in all_schedulers()})
+def compare(patients: List[Patient], wave_length: int = config.WAVE_LENGTH, travel=None) -> Comparison:
+    """travel: the same walking costs the player had, so the comparison is fair."""
+    return Comparison({s.name: compute(run_wave(patients, s, wave_length, travel=travel))
+                       for s in all_schedulers()})

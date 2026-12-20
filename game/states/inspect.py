@@ -169,7 +169,8 @@ class InspectState(State):
             shade = pygame.Surface(row.size, pygame.SRCALPHA)
             shade.fill((10, 8, 16, 235))
             surf.blit(shade, row)
-            ui.glow_text(surf, a, "YOU ARE THE DOCTOR: click a patient to treat next, right-click to interrupt",
+            ui.glow_text(surf, a, "YOU ARE THE DOCTOR: click a bed to send him there (while busy: interrupts)"
+                         if config.MODE2_PREEMPTION else "YOU ARE THE DOCTOR: click a bed to choose who is next",
                          28, row.center, anchor="center")
 
     def draw_bottom(self, surf):

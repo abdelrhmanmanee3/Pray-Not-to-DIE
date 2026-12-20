@@ -11,23 +11,39 @@ Per tick t (0 .. wave_length-1), in this exact order:
   4. treatment   - the chosen patient is treated for 1 unit
 At wave end, every patient still in the queue dies (never started, or started but unfinished).
 
+Context switch = the doctor walking. With a `travel` function (from the hospital
+map), each time the doctor goes to a patient in a different bed he first walks
+there; those ticks are marked SWITCH and nobody is treated. The walk itself is
+not interrupted; a preemptive scheduler can change its mind once he arrives.
+
 `WaveSim` runs one tick per `step()` call, so the game can stop between ticks
 (Mode 2 waits for the player). `run_wave()` simply steps to the end.
 """
 from dataclasses import dataclass
-from typing import List, NamedTuple, Optional, Union
+from typing import Callable, List, NamedTuple, Optional, Union
 
 import config
 from core.patient import Patient, Status
 from core.schedulers import Scheduler
 
-SWITCH = "CS"   # timeline mark for a context-switch tick (doctor switching, nobody treated)
+SWITCH = "CS"   # timeline mark for a context-switch tick (doctor walking, nobody treated)
+
+# travel(from_patient_id or None for the desk, to_patient_id) -> walking ticks
+Travel = Callable[[Optional[int], int], int]
 
 
 class Event(NamedTuple):
     t: int
     kind: str          # arrive | start | preempt | switch | finish | death
     patient_id: int
+
+
+class Walk(NamedTuple):
+    """The doctor walks during ticks start .. end-1 (None = from his desk)."""
+    start: int
+    end: int
+    from_id: Optional[int]
+    to_id: int
 
 
 @dataclass
@@ -37,6 +53,7 @@ class WaveResult:
     patients: List[Patient]                 # processed copies; inputs are never modified
     timeline: List[Union[int, str, None]]   # patient id per tick, None = idle, SWITCH = context switch
     events: List[Event]
+    walks: List[Walk]
 
     def _count(self, status: Status) -> int:
         return sum(1 for p in self.patients if p.status is status)
@@ -54,11 +71,12 @@ class WaveSim:
     """One wave, advanced one tick per step().
 
     context_switch: ticks lost each time the running patient is preempted.
-    0 (the default) is the classic textbook behaviour used by run_wave().
+    travel: walking ticks between beds; when given it replaces context_switch.
+    Both off (the default) is the classic textbook behaviour.
     """
 
     def __init__(self, patients: List[Patient], wave_length: int = config.WAVE_LENGTH,
-                 context_switch: int = 0):
+                 context_switch: int = 0, travel: Optional[Travel] = None):
         pts = sorted((p.fresh_copy() for p in patients), key=lambda p: p.id)
         if len({p.id for p in pts}) != len(pts):
             raise ValueError("Patient ids must be unique")
@@ -68,6 +86,9 @@ class WaveSim:
         self.patients = pts
         self.wave_length = wave_length
         self.context_switch = context_switch
+        self.travel = travel
+        self.doctor_at: Optional[int] = None          # bed (= patient id) he stands at; None = desk
+        self.walks: List[Walk] = []
         self.t = 0                                    # next tick to simulate
         self.ready: List[Patient] = []                # the ready queue
         self.current: Optional[Patient] = None        # treated last tick and not finished
@@ -116,13 +137,18 @@ class WaveSim:
         chosen = None
         if self.switch_left == 0:
             chosen = scheduler.select(self.ready, self.current)
-            if self.current is not None and chosen is not self.current:
+            preempting = self.current is not None and chosen is not self.current
+            if preempting:
                 self.events.append(Event(t, "preempt", self.current.id))
                 self.preemptions += 1
-                if self.context_switch > 0 and chosen is not None:
+            if chosen is not None and chosen is not self.current:
+                cost = self.switch_cost(chosen, preempting)
+                if cost > 0:
                     # saving one patient's state and loading another's costs time
                     self.events.append(Event(t, "switch", chosen.id))
-                    self.switch_left = self.context_switch
+                    if self.travel is not None:
+                        self.walks.append(Walk(t, t + cost, self.doctor_at, chosen.id))
+                    self.switch_left = cost
                     self.switch_to = chosen
                     self.current = None
 
@@ -131,6 +157,7 @@ class WaveSim:
             self.switch_left -= 1
             self.timeline.append(SWITCH)
             if self.switch_left == 0:
+                self.doctor_at = self.switch_to.id          # arrived, even if that patient died meanwhile
                 self.current = self.switch_to if self.switch_to in self.ready else None
                 self.switch_to = None
             return
@@ -157,6 +184,12 @@ class WaveSim:
         else:
             self.current = chosen
 
+    def switch_cost(self, chosen: Patient, preempting: bool) -> int:
+        """Ticks lost before the doctor can treat `chosen`."""
+        if self.travel is not None:
+            return 0 if chosen.id == self.doctor_at else self.travel(self.doctor_at, chosen.id)
+        return self.context_switch if preempting else 0
+
     def finish(self, scheduler_name: str) -> WaveResult:
         """End the wave at the current tick and return the result. Everyone still
         in the queue dies. (start_time stays set for those who had started, so
@@ -168,12 +201,13 @@ class WaveSim:
                 p.death_time = self.t
                 self.events.append(Event(self.t, "death", p.id))
             self.ready.clear()
-        return WaveResult(scheduler_name, self.wave_length, self.patients, self.timeline, self.events)
+        return WaveResult(scheduler_name, self.wave_length, self.patients, self.timeline, self.events,
+                          self.walks)
 
 
-def run_wave(patients: List[Patient], scheduler: Scheduler,
-             wave_length: int = config.WAVE_LENGTH, context_switch: int = 0) -> WaveResult:
-    sim = WaveSim(patients, wave_length, context_switch)
+def run_wave(patients: List[Patient], scheduler: Scheduler, wave_length: int = config.WAVE_LENGTH,
+             context_switch: int = 0, travel: Optional[Travel] = None) -> WaveResult:
+    sim = WaveSim(patients, wave_length, context_switch, travel)
     while not sim.over:
         sim.step(scheduler)
     return sim.finish(scheduler.name)

@@ -4,7 +4,9 @@ Mode 1 "Watch the Doctor": the whole wave is computed first with run_wave(),
 then its timeline and events are replayed against the clock.
 Mode 2 "You're the Doctor": a live WaveSim is stepped one tick at a time and
 the player's clicks feed the PlayerChoice scheduler.
-Either way the screen only reads `patients`, `timeline` and `events`.
+Either way the screen only reads `patients`, `timeline`, `events` and `walks`:
+the engine decides what happens and when (including how long the doctor walks,
+the context-switch cost), this screen only animates it.
 """
 import pygame
 
@@ -12,7 +14,7 @@ import config
 from core.engine import SWITCH, WaveSim, run_wave
 from core.metrics import compute, patient_metrics
 from core.patient import priority_to_pips
-from core.schedulers import PlayerChoice, all_schedulers
+from core.schedulers import SJF, SRTF, PlayerChoice, all_schedulers
 from game import sprites, ui
 from game.clock import SimClock
 from game.map_view import MapView
@@ -33,22 +35,26 @@ class SimState(State):
         if self.mode == config.MODE_WATCH:
             name, _, _, pre = config.ALGORITHMS[run.algorithm_index]
             sched = next(s for s in all_schedulers() if s.name == name)
-            self.result = run_wave(run.patients(), sched)        # computed instantly, replayed below
+            self.result = run_wave(run.patients(), sched, travel=run.travel)   # computed instantly, replayed below
             self.patients = self.result.patients
             self.timeline = self.result.timeline
             self.events = sorted(self.result.events, key=lambda e: e.t)
+            self.walks = self.result.walks
             self.algorithm, self.preemptive = name, pre
             self.end_time = max(p.finish_time if p.finish_time is not None else p.death_time
                                 for p in self.patients)
         else:
-            self.sim = WaveSim(run.patients(), config.WAVE_LENGTH, config.CONTEXT_SWITCH_TICKS)
+            self.sim = WaveSim(run.patients(), config.WAVE_LENGTH, travel=run.travel)
             self.player = PlayerChoice()
             self.patients = self.sim.patients          # live objects, updated by step()
             self.timeline = self.sim.timeline
             self.events = self.sim.events
+            self.walks = self.sim.walks                # grows as the doctor sets off
             self.algorithm, self.preemptive = PlayerChoice.name, False
             self.end_time = None
             self.clock.paused = True       # time starts with the player's first pick
+        self.show_hint = config.MODE2_HINT_DEFAULT
+        self.hint_id = None                            # Mode 2: optimal algorithm's pick right now
         self.map = MapView(self.assets)
         self.show_map_debug = False                    # F3
         bed_w = self.map.bed_rect(1).width
@@ -57,8 +63,8 @@ class SimState(State):
         self.event_index = 0                           # events already shown
         self.log = []                                  # last events, newest last
         self.finished_at = None                        # real time when the wave ended
-        self.doctor = pygame.Vector2(self.map.node_screen(self.map.layout["desk"]))   # feet position
         self.doctor_sprite = sprites.DoctorSprite(self.assets)
+        self.walk_paths = {}                           # Walk -> screen points along the corridors
         n = len(config.SPEEDS) + 1
         bx, by, bw, bh = L["speed_buttons"]
         self.speed_rects = [pygame.Rect(bx + i * L["speed_step"], by, bw, bh) for i in range(n)]
@@ -116,8 +122,10 @@ class SimState(State):
                 self.clock.faster()
             elif event.key in (pygame.K_MINUS, pygame.K_KP_MINUS):
                 self.clock.slower()
+            elif self.mode == config.MODE_PLAY and event.key == pygame.K_h:
+                self.show_hint = not self.show_hint
             elif self.mode == config.MODE_PLAY and pygame.K_1 <= event.key <= pygame.K_8:
-                self.pick(event.key - pygame.K_1 + 1, interrupt=bool(event.mod & pygame.KMOD_SHIFT))
+                self.pick(event.key - pygame.K_1 + 1)
         elif event.type == pygame.MOUSEBUTTONDOWN:
             for i, r in enumerate(self.speed_rects):
                 if r.collidepoint(event.pos) and event.button == 1:
@@ -126,18 +134,21 @@ class SimState(State):
                     else:
                         self.clock.set_speed(i - 1)
                     return
-            if self.mode == config.MODE_PLAY and event.button in (1, 3):
+            if self.mode == config.MODE_PLAY and event.button == 1:
                 for p in self.patients:
                     if self.bed_rect(p.id).collidepoint(event.pos):
-                        self.pick(p.id, interrupt=event.button == 3)
+                        self.pick(p.id)
 
-    def pick(self, pid, interrupt):
-        """Mode 2: choose who the doctor treats next (or interrupt now)."""
+    def pick(self, pid):
+        """Mode 2: send the doctor to patient pid. If he is busy (treating or walking)
+        this is a preemption when config.MODE2_PREEMPTION allows it, else it only
+        queues who is next. The engine applies it at the next tick."""
         p = next((q for q in self.patients if q.id == pid), None)
         if p is None or self.state_of(p) not in ("waiting", "treating"):
             return
         self.player.next_id = pid
-        self.player.interrupt = interrupt
+        busy = self.sim.current is not None or self.sim.switch_left > 0
+        self.player.interrupt = busy and config.MODE2_PREEMPTION
         if self.sim.t == 0:
             self.clock.paused = False      # first pick starts the wave
 
@@ -150,10 +161,22 @@ class SimState(State):
             while self.clock.time >= self.sim.t and not self.sim.over and not self.sim.all_resolved:
                 self.sim.step(self.player)
         self.consume_events()
+        self.update_hint()
         for spr in self.sprites.values():
             spr.update(dt)
-        self.move_doctor(dt)
+        self.animate_doctor(dt)
         self.check_end()
+
+    def update_hint(self):
+        """Mode 2 hint: who the optimal algorithm would treat now (SRTF if the
+        player may interrupt, else SJF). Read-only: it asks the scheduler, nothing more."""
+        self.hint_id = None
+        if self.mode == config.MODE_PLAY and self.show_hint and not self.sim.over:
+            # the queue plus anyone arriving at the tick about to run (e.g. before the first pick)
+            queue = list(self.sim.ready) + [p for p in self.patients
+                                            if p.arrival == self.sim.t and p not in self.sim.ready]
+            best = (SRTF() if config.MODE2_PREEMPTION else SJF()).select(queue, self.sim.current)
+            self.hint_id = best.id if best is not None else None
 
     def consume_events(self):
         """Play the engine's events whose time has come (animations + log)."""
@@ -165,43 +188,65 @@ class SimState(State):
             elif e.kind == "death":
                 self.sprites[e.patient_id].set_state("dead")
             words = {"arrive": "arrives", "start": "starts treatment", "preempt": "is interrupted",
-                     "switch": "is next (context switch)", "finish": "is healed", "death": "DIED"}
-            self.log = (self.log + [f"t={e.t:>2}  P{e.patient_id} {words[e.kind]}"])[-7:]
+                     "finish": "is healed", "death": "DIED"}
+            line = (f"t={e.t:>2}  doctor walks to P{e.patient_id}" if e.kind == "switch"
+                    else f"t={e.t:>2}  P{e.patient_id} {words[e.kind]}")
+            self.log = (self.log + [line])[-7:]
 
-    def doctor_target(self):
-        """Where the doctor should stand: beside the bed of the patient on the CPU
-        (during a context switch: the patient he is switching to), else home."""
-        pid = self.cpu_now()
-        if pid == SWITCH and self.mode == config.MODE_PLAY and self.sim.current is not None:
-            pid = self.sim.current.id
-        if isinstance(pid, int):
-            return pygame.Vector2(self.map.node_screen(self.map.graph.bed_node(pid)))
-        return pygame.Vector2(self.map.node_screen(self.map.layout["desk"]))
+    def walk_path(self, walk):
+        """Screen points of a walk, from the map's shortest path (cached)."""
+        if walk not in self.walk_paths:
+            g = self.map.graph
+            pts = g.path_points(g.doctor_node(walk.from_id), g.doctor_node(walk.to_id))
+            self.walk_paths[walk] = [pygame.Vector2(self.map.to_screen(q)) for q in pts]
+        return self.walk_paths[walk]
 
-    def move_doctor(self, dt):
+    def doctor_place(self):
+        """(feet position, heading or None, bed patient id or None) at the current time.
+        Purely read from the engine's walks: during walk ticks he is part-way along
+        the path, otherwise he stands where the last walk ended (desk at the start)."""
+        now = self.now
+        at = None
+        for walk in self.walks:
+            if walk.start <= now < walk.end:
+                pts = self.walk_path(walk)
+                lengths = [(q - p).length() for p, q in zip(pts, pts[1:])]
+                dist = sum(lengths) * (now - walk.start) / (walk.end - walk.start)
+                for (p, q), seg in zip(zip(pts, pts[1:]), lengths):
+                    if dist <= seg and seg > 0:
+                        return p + (q - p) * (dist / seg), q - p, None
+                    dist -= seg
+                return pts[-1], None, walk.to_id
+            if walk.end <= now:
+                at = walk.to_id
+        return pygame.Vector2(self.map.node_screen(self.map.graph.doctor_node(at))), None, at
+
+    def animate_doctor(self, dt):
         speed = 0 if self.clock.paused else self.clock.speed
-        delta = self.doctor_target() - self.doctor
-        step = config.DOCTOR_WALK_SPEED * dt * speed
-        moving = delta.length() > step
-        self.doctor = self.doctor + delta.normalize() * step if moving else self.doctor + delta
+        _, heading, at = self.doctor_place()
         cpu = self.cpu_now()
         if self.finished_at is not None:
             anim = "facepalm" if any(self.state_of(p) == "dead" for p in self.patients) else "cheering"
-        elif moving:
-            if abs(delta.x) > abs(delta.y):
-                anim = "walk_right" if delta.x > 0 else "walk_left"
+        elif heading is not None:
+            if abs(heading.x) > abs(heading.y):
+                anim = "walk_right" if heading.x > 0 else "walk_left"
             else:
-                anim = "walk_down" if delta.y > 0 else "walk_up"
-        elif cpu == SWITCH:
-            anim = "writing"            # context switch: saving one patient's notes, reading the next
-        elif isinstance(cpu, int):
-            anim = "examining"
+                anim = "walk_down" if heading.y > 0 else "walk_up"
+        elif isinstance(cpu, int) and cpu == at:
+            p = next(q for q in self.patients if q.id == cpu)
+            last_tick = p.finish_time is not None and int(self.now) == p.finish_time - 1
+            anim = "writing" if last_tick else "examining"      # notes on the final tick
         elif any(self.state_of(p) == "waiting" for p in self.patients):
-            anim = "idle"               # patients wait, nobody picked (Mode 2) or arriving now
+            anim = "idle"               # patients wait, nobody picked yet (Mode 2)
         else:
-            anim = "watch"              # nobody to treat yet: CPU idle
+            anim = "watch"              # nobody to treat: CPU idle
         self.doctor_sprite.play(anim)
-        self.doctor_sprite.update(dt * max(1, speed) if speed else 0)
+        self.doctor_sprite.update(dt * speed)
+
+    def walking_ticks(self):
+        """Context-switch time so far: ticks spent walking up to now."""
+        now = self.now
+        return sum(max(0.0, min(now, w.end) - w.start) for w in self.walks if w.start <= now)
 
     def wave_over(self):
         if self.end_time is not None:
@@ -239,47 +284,51 @@ class SimState(State):
         if st != "absent":                      # before arrival the map's empty bed shows
             spr.draw(surf, (x, y))
 
-        # label row above the bed: number plaque + priority gems, then a thin bar
+        # label row above the bed: [number] gems [box], then a thin remaining-time bar.
+        # plaque: green = healed, red = died. box: arrival time, then time left to start.
         top = y - int(bed.width * 2.05) - 6    # top of the bed sprite (taller than the map bed)
         g = L["bed_label_gems"]
-        row_w = 22 + 4 + 5 * (g + 2)
+        gems_w = 5 * (g + 2)
+        row_w = 22 + 4 + gems_w + 4 + 34
         rx = x - row_w // 2
         plaque = pygame.Rect(rx, top - 30, 22, 22)
+        edge = {"healed": config.C_GREEN, "dead": config.C_RED}.get(st, config.C_GLOW)
         pygame.draw.rect(surf, config.C_WOOD_DARK, plaque, border_radius=4)
-        pygame.draw.rect(surf, config.C_GLOW, plaque, 2, border_radius=4)
+        pygame.draw.rect(surf, edge, plaque, 2, border_radius=4)
         ui.text(surf, a, str(p.id), 20, plaque.center, config.C_CREAM, anchor="center")
         ui.gems(surf, rx + 26, top - 24, priority_to_pips(p.priority), size=g, gap=2)
+        box_text = None
+        if st == "absent":
+            box_text = (f"t{p.arrival}", config.C_GREY)
+        elif st == "waiting" and (p.start_time is None or self.now < p.start_time):
+            # death rule: must START treatment before the deadline (config.DEADLINE_RANGE)
+            left = max(0.0, min(p.deadline_time, config.WAVE_LENGTH) - self.now)
+            box_text = (f"{left:.0f}", config.C_RED if left <= 3 else (240, 170, 60))
+        if box_text:
+            box = pygame.Rect(rx + 26 + gems_w + 4, plaque.y, 34, 22)
+            pygame.draw.rect(surf, (20, 14, 12), box, border_radius=4)
+            ui.text(surf, a, box_text[0], 20, box.center, box_text[1], anchor="center")
         if st in ("waiting", "treating"):
             left = 1 - self.treated_so_far(p) / p.burst          # remaining treatment time
             bar = pygame.Rect(x - bed.width // 2, top - 5, bed.width, 5)
             pygame.draw.rect(surf, (20, 20, 20), bar)
             pygame.draw.rect(surf, config.C_GREEN, (bar.x, bar.y, round(bar.w * left), bar.h))
-
-        status = None
-        if st == "absent":
-            status = (f"arrives t={p.arrival}", config.C_CREAM)
-        elif st == "waiting" and (p.start_time is None or self.now < p.start_time):
-            # death rule: must START treatment before the deadline (config.DEADLINE_RANGE)
-            left = max(0.0, min(p.deadline_time, config.WAVE_LENGTH) - self.now)
-            status = (f"dies in {left:.0f}", config.C_RED if left <= 3 else (240, 170, 60))
-        elif st == "healed":
-            status = ("HEALED", config.C_GREEN)
-        elif st == "dead":
-            status = ("DIED", config.C_RED)
-        if status:
-            ui.glow_text(surf, a, status[0], 22, (x, top - 32), status[1], glow=(0, 0, 0), anchor="midbottom")
         if self.mode == config.MODE_PLAY and self.player.next_id == p.id and st in ("waiting", "treating"):
             ui.glow_text(surf, a, "NEXT" if not self.player.interrupt else "INTERRUPT", 22,
-                         bed.center, config.C_BLUE, glow=(0, 0, 0), anchor="center")
+                         (bed.centerx, bed.centery - 12), config.C_BLUE, glow=(0, 0, 0), anchor="center")
+        if self.hint_id == p.id:
+            ui.glow_text(surf, a, "HINT", 22, (bed.centerx, bed.centery + 12), config.C_GLOW,
+                         glow=(0, 0, 0), anchor="center")
 
     def draw_doctor(self, surf):
-        feet = (int(self.doctor.x), int(self.doctor.y))
-        shadow = pygame.Rect(0, 0, 60, 14)
+        pos, heading, at = self.doctor_place()
+        feet = (int(pos.x), int(pos.y))
+        shadow = pygame.Rect(0, 0, 34, 9)
         shadow.center = feet
-        pygame.draw.ellipse(surf, (90, 70, 50), shadow)
-        rect = self.doctor_sprite.draw(surf, feet)
-        if self.cpu_now() == SWITCH:
-            ui.glow_text(surf, self.assets, "switching...", 24, (rect.centerx, rect.top - 4), anchor="midbottom")
+        pygame.draw.ellipse(surf, (70, 55, 40), shadow)
+        # the examining frames face left; beds marked "right" mirror him
+        face_right = heading is None and at is not None and self.map.layout["beds"][at]["face"] == "right"
+        self.doctor_sprite.draw(surf, feet, flip=face_right)
 
     def draw_stats(self, surf):
         a = self.assets
@@ -290,11 +339,13 @@ class SimState(State):
         title = "WATCH THE DOCTOR" if self.mode == config.MODE_WATCH else "YOU'RE THE DOCTOR"
         ui.glow_text(surf, a, title, 26, (x, y))
         y += 40
-        ui.text(surf, a, f"Time  t = {int(self.now)} / {config.WAVE_LENGTH}", 26, (x, y), config.C_GLOW)
-        y += 36
         cpu = self.cpu_now()
-        cpu_txt = "idle" if cpu is None else "context switch" if cpu == SWITCH else f"treating P{cpu}"
+        cpu_txt = "idle" if cpu is None else "walking" if cpu == SWITCH else f"treating P{cpu}"
         ui.text(surf, a, f"CPU: {cpu_txt}", 24, (x, y))
+        y += 32
+        ui.text(surf, a, "Context switch", 24, (x, y))
+        ui.text(surf, a, f"{self.walking_ticks():.0f} ticks", 24, (box.right - 22, y), (190, 190, 190),
+                anchor="topright")
         y += 44
         # live averages over the patients who are already healed or dead
         now = self.now
@@ -316,7 +367,12 @@ class SimState(State):
             ui.text(surf, a, label, 24, (x, y))
             ui.text(surf, a, str(n), 24, (box.right - 22, y), config.C_CREAM, anchor="topright")
             y += 32
-        y += 14
+        y += 10
+        for line in ("Bed: number + priority gems", "Box: arrival, then time left",
+                     "to start treatment", "Green bar: treatment left"):
+            ui.text(surf, a, line, 18, (x, y), config.C_GREY)
+            y += 22
+        y += 10
         ui.text(surf, a, "EVENTS", 22, (x, y), config.C_GLOW)
         y += 28
         for line in self.log:
@@ -330,11 +386,15 @@ class SimState(State):
         cx, cy = L["controls"][0] + 24, L["controls"][1] + L["controls"][3] // 2
         ui.glow_text(surf, a, f"WAVE {self.run.wave}/{config.TOTAL_WAVES}   {self.algorithm}", 30, (cx, cy),
                      anchor="midleft")
+        ui.glow_text(surf, a, f"t = {int(self.now)} / {config.WAVE_LENGTH}", 30, (400, cy), config.C_GLOW,
+                     anchor="midleft")
         if self.mode == config.MODE_PLAY:
-            hint = "Click / 1-8: treat next    Right-click / Shift+1-8: interrupt now"
+            busy = "interrupts" if config.MODE2_PREEMPTION else "queues next"
+            hint = (f"Click bed / 1-8: send doctor (while busy: {busy})    "
+                    f"H hint: {'on' if self.show_hint else 'off'}    SPACE pause")
         else:
             hint = "SPACE pause    + / - speed    F3 map debug"
-        ui.text(surf, a, hint, 22, (560, cy), config.C_CREAM, anchor="midleft")
+        ui.text(surf, a, hint, 22, (620, cy), config.C_CREAM, anchor="midleft")
         mouse = self.app.mouse_pos()
         labels = ["PAUSE"] + [f"{s}x" for s in config.SPEEDS]
         for i, (r, label) in enumerate(zip(self.speed_rects, labels)):
