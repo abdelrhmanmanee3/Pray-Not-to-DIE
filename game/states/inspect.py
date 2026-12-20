@@ -35,6 +35,7 @@ class InspectState(State):
         self.algo_rects = [pygame.Rect(ox + i * (w + L["algo_gap"]), oy, w, h)
                            for i in range(len(config.ALGORITHMS))]
         self.start_rect = pygame.Rect(L["start_now"])
+        self.help_rect = pygame.Rect(L["help_button"])
         self.mode_rects = {config.MODE_WATCH: pygame.Rect(L["mode_watch"]),
                            config.MODE_PLAY: pygame.Rect(L["mode_play"])}
 
@@ -48,6 +49,8 @@ class InspectState(State):
                 self.run.algorithm_index = event.key - pygame.K_1
             elif event.key == pygame.K_m:
                 self.toggle_mode()
+            elif event.key == pygame.K_h:
+                self.open_help()
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             for i, r in enumerate(self.algo_rects):
                 if r.collidepoint(event.pos) and self.run.mode == config.MODE_WATCH:
@@ -57,6 +60,11 @@ class InspectState(State):
                     self.run.mode = mode
             if self.start_rect.collidepoint(event.pos):
                 self.start_wave()
+            if self.help_rect.collidepoint(event.pos):
+                self.open_help()
+
+    def open_help(self):
+        self.app.change("HELP", back=(self, "INSPECT"), highlight=config.WAVES[self.run.wave - 1]["teaches"])
 
     def toggle_mode(self):
         self.run.mode = config.MODE_PLAY if self.run.mode == config.MODE_WATCH else config.MODE_WATCH
@@ -159,13 +167,14 @@ class InspectState(State):
         a = self.assets
         mouse = self.app.mouse_pos()
         watch = self.run.mode == config.MODE_WATCH
+        ui.button(surf, a, self.help_rect, "?  HOW IT WORKS  [H]", mouse, self.t, size=26)
         if watch:
             ui.glow_text(surf, a, "CHOOSE YOUR ALGORITHM", 36, L["algo_label"])
             ui.text(surf, a, "Press 1-5 or click a sign", 26, L["algo_hint"], config.C_CREAM, anchor="topright")
         else:
             ui.glow_text(surf, a, "MODE 2: YOU ARE THE SCHEDULER", 36, L["algo_label"])
             ui.text(surf, a, "Algorithms are off in Mode 2", 26, L["algo_hint"], config.C_GREY, anchor="topright")
-        for i, (rect, (_, title, desc, pre)) in enumerate(zip(self.algo_rects, config.ALGORITHMS)):
+        for i, (rect, (name, title, desc, pre)) in enumerate(zip(self.algo_rects, config.ALGORITHMS)):
             selected = watch and i == self.run.algorithm_index
             for cx in (rect.left + 30, rect.right - 30):          # hanging chains
                 pygame.draw.line(surf, config.C_IRON_LIGHT, (cx, rect.top - 16), (cx, rect.top), 3)
@@ -185,6 +194,11 @@ class InspectState(State):
             pygame.draw.rect(surf, config.C_IRON_LIGHT, tag, 2, border_radius=6)
             ui.text(surf, a, "PREEMPTIVE" if pre else "NON-PREEMPTIVE", 22, tag.center,
                     config.C_BLUE if pre else config.C_GREY, anchor="center", bold=True)
+            if name == config.WAVES[self.run.wave - 1]["teaches"]:    # the algorithm the wave title hints at
+                tag = pygame.Rect(rect.right - 150, rect.y - 12, 136, 26)
+                pygame.draw.rect(surf, config.C_WOOD_DARK, tag, border_radius=5)
+                pygame.draw.rect(surf, config.C_GLOW, tag, 2, border_radius=5)
+                ui.text(surf, a, "THIS WAVE", 18, tag.center, config.C_GLOW, anchor="center", bold=True)
             if selected:
                 pygame.draw.rect(surf, config.C_GREEN, rect, 4, border_radius=4)
                 sel = pygame.Rect(0, 0, 130, 30)

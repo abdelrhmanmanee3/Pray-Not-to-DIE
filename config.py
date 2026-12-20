@@ -23,24 +23,26 @@ PRIORITY_RANGE = (1, 5)        # engine value: 1 = most urgent
 #   priorities drawn from this list; repeat a value to make it more likely
 #   deadline   death threshold range: ticks a patient can wait for treatment to START
 #   special    fixed patients that replace random ones (the lesson of the wave)
+#   teaches    the algorithm the wave title hints at (highlighted on the inspect screen)
 # Patients are renumbered by arrival time, and the first always arrives at t=0.
 WAVES = [
     {"title": "FIRST DAY",
      "hint": "Patients come one at a time. Even FCFS looks fine today.",
      "arrivals": ("spread", 0, 30), "bursts": (3, 5), "priorities": (1, 2, 3, 4, 5),
-     "deadline": (18, 28), "special": []},
+     "deadline": (18, 28), "special": [], "teaches": "FCFS"},
     {"title": "CONVOY",
      "hint": "One long case arrives first. Will everyone wait behind it?",
      "arrivals": ("random", 1, 5), "bursts": (1, 2), "priorities": (2, 3, 4),
-     "deadline": (18, 30), "special": [{"arrival": 0, "burst": 10, "priority": 3}]},
+     "deadline": (18, 30), "special": [{"arrival": 0, "burst": 10, "priority": 3}], "teaches": "SRTF"},
     {"title": "STARVATION",
      "hint": "Urgent cases keep coming. The 1-gem patient may wait forever.",
      "arrivals": ("spread", 0, 24), "bursts": (3, 5), "priorities": (1, 1, 2),
-     "deadline": (16, 24), "special": [{"arrival": 1, "burst": 3, "priority": 5, "deadline": 45}]},
+     "deadline": (16, 24), "special": [{"arrival": 1, "burst": 3, "priority": 5, "deadline": 45}],
+     "teaches": "Priority"},
     {"title": "RUSH HOUR",
      "hint": "Everyone arrives at once. Shortest first keeps the queue moving.",
      "arrivals": ("random", 0, 2), "bursts": (1, 6), "priorities": (1, 2, 3, 4, 5),
-     "deadline": (20, 34), "special": []},
+     "deadline": (20, 34), "special": [], "teaches": "SJF"},
 ]
 # The UI shows priority as gems: more gems = more urgent, so gems = 6 - priority.
 PRIORITY_PIPS_MAX = 5
@@ -71,6 +73,13 @@ CRITICAL_PRIORITY = 1          # PR 1 = most urgent (5 gems) = critical
 CRITICAL_PENALTY = 5           # per critical patient left waiting while a less urgent one
                                # was treated, beyond the optimal run's count
 SCORE_FLOOR = 0                # a wave score never goes below this
+
+# Plain-language explanations after each wave (core/explain.py)
+TIME_UNIT = "ticks"            # the word used for simulation time in every sentence
+EXPLAIN_MAX = 3                # at most this many insights per wave, biggest impact first
+EXPLAIN_MIN_GAIN = 0.5         # "X would have cut your waiting" only if it saves at least this (avg)
+CONVOY_MIN_TICKS = 4           # convoy: a patient waited at least this long behind longer patients
+STARVATION_MIN_OVERTAKERS = 2  # starvation: at least this many later, more urgent patients went first
 STAR_THRESHOLDS = (90, 70, 50) # 3, 2, 1 stars
 
 # "Most efficient algorithm" on the final screen: lowest value wins,
@@ -169,6 +178,28 @@ BAT_INTERVAL = (9.0, 20.0)     # seconds between bats on the menu
 FOG_LAYERS = 5
 
 
+# "How it works" cheat sheet: per algorithm, 2 lines, strength, weakness.
+ALGO_HELP = {
+    "FCFS": (("Patients are treated in the order they arrive.", "Nobody can cut the line."),
+             "Simple and fair: nobody is skipped.",
+             "Short cases get stuck behind long ones (convoy effect)."),
+    "SJF": (("When the doctor is free, the patient with the", "shortest treatment goes next."),
+            "Lowest average waiting when nobody can interrupt.",
+            "Long cases can wait a very long time."),
+    "SRTF": (("Like SJF, but a newcomer who needs less time", "than what is left interrupts the doctor."),
+             "Lowest average waiting time overall.",
+             "Many switches (walking); long cases can starve."),
+    "Priority": (("The most urgent patient goes first (PR 1 =", "5 gems), but nobody is interrupted."),
+                 "Urgent patients are not left waiting long.",
+                 "Low-priority patients can starve."),
+    "Preemptive Priority": (("A more urgent arrival interrupts", "the doctor right away."),
+                            "Critical patients are seen immediately.",
+                            "Most starvation and more switches."),
+}
+# Tiny example run by the real engine for the mini Gantt on each card (no walking).
+# (arrival, treatment, priority). Chosen so all five algorithms give different charts.
+CHEATSHEET_EXAMPLE = [(0, 3, 1), (1, 1, 4), (2, 2, 3), (4, 1, 2)]
+
 ALGORITHMS = [  # (engine name, button title, description, preemptive)
     ("FCFS", "FCFS", "Treat in order of arrival", False),
     ("SJF", "SJF", "Shortest treatment goes first", False),
@@ -233,7 +264,8 @@ LAYOUT = {
         "card_bed": (18, 64, 170, 192),   # inside a card
         "card_label_x": 206, "card_value_right": 420,
         "card_rows": (78, 132, 200),      # AT, BT, PR rows inside a card
-        "algo_label": (40, 768), "algo_hint": (1880, 772),
+        "algo_label": (40, 768), "algo_hint": (1290, 762),
+        "help_button": (1320, 752, 560, 50),  # HOW IT WORKS [H]
         "algo_origin": (40, 812), "algo_size": (352, 150), "algo_gap": 15,
         "bottom": (0, 980, 1920, 100),
         "hint": (40, 996),
@@ -255,12 +287,17 @@ LAYOUT = {
         "bed_label_gems": 9,              # gem size above each bed
     },
     "results": {
-        "title": (960, 30),
-        "stats": (60, 130, 860, 430),
-        "score": (960, 130, 900, 430),
-        "gantt_player": (60, 600, 1800, 160),
-        "gantt_optimal": (60, 790, 1800, 160),
-        "menu": (60, 992, 260, 70),
+        "title": (960, 14),
+        "compare": (40, 92, 1150, 440),   # "Compare all algorithms" table
+        "score": (1215, 92, 665, 440),
+        "insights": (40, 548, 1840, 150), # plain-language explanations (core/explain.py)
+        "gantt_player": (40, 708, 1840, 124),
+        "gantt_optimal": (40, 840, 1840, 124),
+        "menu": (40, 992, 200, 70),
+        "help": (256, 992, 280, 70),      # HOW IT WORKS
+        "replay_prev": (556, 992, 56, 70),    # REPLAY WITH <algorithm>, arrows pick it
+        "replay": (618, 992, 430, 70),
+        "replay_next": (1054, 992, 56, 70),
         "retry": (1180, 992, 340, 70),
         "next": (1560, 992, 300, 70),
     },
@@ -277,6 +314,11 @@ LAYOUT = {
         "verdict": (960, 750),
         "menu": (1200, 992, 320, 70),
         "exit": (1560, 992, 320, 70),
+    },
+    "help": {                             # HOW IT WORKS
+        "title": (960, 20), "subtitle": (960, 92),
+        "origin": (40, 140), "card": (600, 410), "gap": (20, 20), "cols": 3,
+        "back": (1560, 992, 320, 70),
     },
     "game_over": {
         "title": (960, 120),

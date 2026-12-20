@@ -26,16 +26,19 @@ L = config.LAYOUT["sim"]
 
 
 class SimState(State):
-    def __init__(self, app, **kwargs):
+    def __init__(self, app, replay=None, back=None, **kwargs):
         super().__init__(app)
         run = app.run
         self.run = run
-        self.mode = run.mode
+        # Replay from RESULTS: the same wave watched with algorithm number `replay`
+        # (Mode 1), not recorded or scored; at the end we go back to `back`.
+        self.replay, self.back = replay, back
+        self.mode = config.MODE_WATCH if replay is not None else run.mode
         self.characters = run.characters()
         self.clock = SimClock()
         self.t = 0.0
         if self.mode == config.MODE_WATCH:
-            name, _, _, pre = config.ALGORITHMS[run.algorithm_index]
+            name, _, _, pre = config.ALGORITHMS[run.algorithm_index if replay is None else replay]
             sched = next(s for s in all_schedulers() if s.name == name)
             self.result = run_wave(run.patients(), sched, travel=run.travel)   # computed instantly, replayed below
             self.patients = self.result.patients
@@ -146,7 +149,10 @@ class SimState(State):
                     self.show_hint = not self.show_hint
                     return
                 if self.leave_rect.collidepoint(event.pos):
-                    self.app.change("GAME_OVER")       # leaving mid-wave ends the run early
+                    if self.replay is not None:
+                        self.go_back()                 # a replay just returns to the results
+                    else:
+                        self.app.change("GAME_OVER")   # leaving mid-wave ends the run early
                     return
                 if self.menu_rect.collidepoint(event.pos):
                     return
@@ -302,12 +308,21 @@ class SimState(State):
             return self.clock.time >= self.end_time
         return (self.sim.all_resolved or self.sim.over) and self.clock.time >= self.sim.t
 
+    def go_back(self):
+        """End a replay: show the RESULTS screen we came from, unchanged."""
+        self.app.fade_from = self.app.screen.copy()
+        self.app.fade_left = config.FADE_SECONDS
+        self.app.state, self.app.state_name = self.back
+
     def check_end(self):
         if not self.wave_over():
             return
         if self.finished_at is None:
             self.finished_at = self.t
         elif self.t - self.finished_at >= config.SIM_END_DELAY:
+            if self.replay is not None:
+                self.go_back()
+                return
             decisions = []
             if self.mode == config.MODE_WATCH:
                 metrics = compute(self.result)
@@ -389,6 +404,8 @@ class SimState(State):
         x = box.x + 22
         y = box.y + 22
         title = "WATCH THE DOCTOR" if self.mode == config.MODE_WATCH else "YOU'RE THE DOCTOR"
+        if self.replay is not None:
+            title = f"REPLAY: {config.ALGORITHMS[self.replay][1]}"
         ui.glow_text(surf, a, title, 26, (x, y))
         y += 40
         cpu = self.cpu_now()
@@ -436,7 +453,8 @@ class SimState(State):
         a = self.assets
         ui.wood(surf, L["controls"], plank=35, rivets=False)
         cx, cy = L["controls"][0] + 24, L["controls"][1] + L["controls"][3] // 2
-        ui.glow_text(surf, a, f"WAVE {self.run.wave}/{config.TOTAL_WAVES}   {self.algorithm}", 30, (cx, cy),
+        tag = "REPLAY " if self.replay is not None else ""
+        ui.glow_text(surf, a, f"WAVE {self.run.wave}/{config.TOTAL_WAVES}   {tag}{self.algorithm}", 30, (cx, cy),
                      anchor="midleft")
         ui.glow_text(surf, a, f"t = {int(self.now)} / {config.WAVE_LENGTH}", 30, (400, cy), config.C_GLOW,
                      anchor="midleft")
@@ -463,9 +481,11 @@ class SimState(State):
             label = f"HINT: {'ON' if self.show_hint else 'OFF'}"
             ui.signboard(surf, a, self.hint_rect, label, 32, hover=self.hint_rect.collidepoint(mouse),
                          selected=self.show_hint, chains=False)
-        ui.signboard(surf, a, self.leave_rect, "LEAVE RUN", 32, hover=self.leave_rect.collidepoint(mouse),
+        leave = "BACK TO RESULTS" if self.replay is not None else "LEAVE RUN"
+        ui.signboard(surf, a, self.leave_rect, leave, 32, hover=self.leave_rect.collidepoint(mouse),
                      color=config.C_RED, chains=False)
         note = "Hint = who the optimal algorithm would pick" if self.mode == config.MODE_PLAY \
+            else "Replay only: nothing is scored" if self.replay is not None \
             else "Leaving ends the run (GAME OVER)"
         ui.text(surf, a, note, 20, (self.menu_rect.centerx, self.leave_rect.bottom + 14), config.C_GREY,
                 anchor="midtop")

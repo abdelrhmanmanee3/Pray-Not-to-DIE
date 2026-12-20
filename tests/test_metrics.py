@@ -80,3 +80,20 @@ def test_patient_dying_right_after_a_context_switch_is_not_treated():
     assert sim.timeline == [1, SWITCH, None]
     assert (p2.status.value, p2.death_time, p2.start_time, p2.remaining) == ("dead", 2, None, 2)
     assert sim.current is None
+
+
+def test_switch_count_and_compare_table_best_values():
+    from core.comparator import compare, compare_table
+    from core.hospital import HospitalMap
+    from core.wave_gen import example_wave
+    travel = HospitalMap().walk_ticks
+    c = compare(example_wave(), 60, travel=travel)     # 60 ticks: long enough for all 8 with walking
+    fcfs = c.results["FCFS"]
+    assert fcfs.switches == 8                          # 8 patients in a row: 8 walks (the first from the desk)
+    rows, best = compare_table(c, fcfs, mode_play=False, preemptive=False)
+    assert [r.label for r in rows] == list(c.results)  # Mode 1: no extra row, FCFS is the player's row
+    assert [r.label for r in rows if r.is_player] == ["FCFS"]
+    assert [r.label for r in rows if r.is_optimal] == ["SJF"]
+    assert best["avg_waiting"] == round(min(m.avg_waiting for m in c.results.values()), 6)
+    rows2, _ = compare_table(c, fcfs, mode_play=True, preemptive=True)
+    assert rows2[-1].label == "You" and rows2[-1].is_player and [r.label for r in rows2 if r.is_optimal] == ["SRTF"]

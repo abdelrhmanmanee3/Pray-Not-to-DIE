@@ -119,3 +119,31 @@ def test_saved_run_shows_continue_on_the_menu(app):
     assert app.state.saved is not None and app.state.saved.wave == 2
     click(app, app.state.zones["continue"])
     assert (app.state_name, app.run.wave, len(app.run.records)) == ("INSPECT", 2, 1)
+
+
+def test_help_and_replay_return_to_the_same_screen_and_score_nothing(app):
+    rng = random.Random(1)
+    app.start_run(seed=6)
+    inspect = app.state
+    key(app, pygame.K_h)                                 # HOW IT WORKS from inspect ...
+    assert app.state_name == "HELP" and app.state.highlight == config.WAVES[0]["teaches"]
+    step(app, draw=True)
+    key(app, pygame.K_ESCAPE)
+    assert app.state is inspect                          # ... and back, nothing restarted
+    click(app, inspect.start_rect)
+    play_sim(app, rng)
+    results = app.state
+    saved = open(config.SAVE_FILE).read()
+    click(app, results.buttons["help"])                  # HOW IT WORKS from results
+    step(app, draw=True)
+    key(app, pygame.K_ESCAPE)
+    assert app.state is results
+    click(app, results.buttons["replay_next"])
+    chosen = results.replay_index
+    click(app, results.buttons["replay"])                # replay the same wave with another algorithm
+    s = app.state
+    assert (app.state_name, s.mode, s.algorithm) == ("SIM", config.MODE_WATCH, config.ALGORITHMS[chosen][0])
+    assert [p.arrival for p in s.patients] == [p.arrival for p in app.run.patients()]
+    play_sim(app, rng)
+    assert app.state is results                          # back to the same results
+    assert len(app.run.records) == 1 and open(config.SAVE_FILE).read() == saved   # nothing recorded

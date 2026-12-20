@@ -40,6 +40,37 @@ def rank(items: list) -> list:
     return sorted(items, key=efficiency_key)
 
 
+COMPARE_COLUMNS = ["avg_waiting", "avg_turnaround", "avg_response", "switches", "deaths"]
+
+
+@dataclass
+class CompareRow:
+    label: str
+    metrics: WaveMetrics
+    is_player: bool
+    is_optimal: bool
+
+
+def compare_table(comparison: Comparison, player: WaveMetrics, mode_play: bool, preemptive: bool):
+    """Rows for the "Compare all algorithms" table: the five algorithms on the same
+    patients, plus the player's own run in Mode 2 (in Mode 1 the player's row IS
+    one of the algorithms). Also returns, per column, the best (lowest) value."""
+    optimal = comparison.optimal(preemptive).algorithm
+    rows = [CompareRow(name, m, not mode_play and name == player.algorithm, name == optimal)
+            for name, m in comparison.results.items()]
+    if mode_play:
+        rows.append(CompareRow("You", player, True, False))
+    best = {col: min(round(getattr(r.metrics, col), 6) for r in rows) for col in COMPARE_COLUMNS}
+    return rows, best
+
+
+def example_charts(example, wave_length: int = 12) -> Dict[str, list]:
+    """Timelines of a tiny (arrival, treatment, priority) example under every
+    algorithm, without walking: the mini Gantt charts of the cheat sheet."""
+    patients = [Patient(i + 1, a, b, pr, wave_length) for i, (a, b, pr) in enumerate(example)]
+    return {s.name: run_wave(patients, s, wave_length).timeline for s in all_schedulers()}
+
+
 def compare(patients: List[Patient], wave_length: int = config.WAVE_LENGTH, travel=None) -> Comparison:
     """travel: the same walking costs the player had, so the comparison is fair."""
     return Comparison({s.name: compute(run_wave(patients, s, wave_length, travel=travel))

@@ -185,9 +185,10 @@ def gantt(surf, assets, rect, timeline, length, title=None, now=None, label_ever
         pygame.draw.line(surf, config.C_CREAM, (x, bar.y - 6), (x, bar.bottom + 4), 3)
 
 
-def table(surf, assets, rect, headers, rows, widths, highlight=None, size=30, row_h=52):
+def table(surf, assets, rect, headers, rows, widths, highlight=None, size=30, row_h=52, cells=None):
     """Simple table on parchment. widths = fraction of the width per column.
-    highlight = {row index: colour} for rows to mark."""
+    highlight = {row index: colour} for rows to mark.
+    cells = {(row, column): colour} for single cells to mark (e.g. the best value)."""
     rect = pygame.Rect(rect)
     parchment(surf, rect)
     x0 = rect.x + 24
@@ -204,7 +205,10 @@ def table(surf, assets, rect, headers, rows, widths, highlight=None, size=30, ro
         if highlight and i in highlight:
             hl = pygame.Rect(rect.x + 10, y - 4, rect.w - 20, row_h - 4)
             pygame.draw.rect(surf, highlight[i], hl, border_radius=6)
-        for x, cell in zip(xs, row):
+        for c, (x, cell) in enumerate(zip(xs, row)):
+            if cells and (i, c) in cells:
+                img_w = assets.font(size).size(cell)[0]
+                pygame.draw.rect(surf, cells[(i, c)], (x - 6, y - 3, img_w + 12, row_h - 10), border_radius=5)
             text(surf, assets, cell, size, (x, y), config.C_INK)
         y += row_h
     return y

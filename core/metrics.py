@@ -51,6 +51,7 @@ class WaveMetrics:
     timeline: list
     switch_ticks: int = 0               # context-switch ticks (doctor walking), CPU did no work
     ignored_critical: int = 0           # critical patients who waited while a less urgent one was treated
+    switches: int = 0                   # context switches: how many times the doctor walked to another bed
 
 
 def patient_metrics(p: Patient) -> PatientMetrics:
@@ -100,6 +101,7 @@ def compute(result: WaveResult) -> WaveMetrics:
         timeline=list(result.timeline),
         switch_ticks=result.timeline.count(SWITCH),
         ignored_critical=ignored_critical(per, result.timeline),
+        switches=sum(1 for e in result.events if e.kind == "switch"),
     )
 
 

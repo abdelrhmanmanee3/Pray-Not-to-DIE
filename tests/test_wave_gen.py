@@ -70,3 +70,17 @@ def test_seed_reproducible_and_different_seeds_differ():
     for n in range(1, config.TOTAL_WAVES + 1):
         assert sig(generate_wave(n, seed=42)) == sig(generate_wave(n, seed=42))
         assert sig(generate_wave(n, seed=42)) != sig(generate_wave(n, seed=43))
+
+
+def test_every_wave_hints_at_a_real_algorithm_and_cheatsheet_covers_all():
+    names = [a[0] for a in config.ALGORITHMS]
+    assert all(spec["teaches"] in names for spec in config.WAVES)
+    assert set(config.ALGO_HELP) == set(names)
+
+
+def test_cheatsheet_example_gives_five_different_charts():
+    from core.patient import Patient
+    from core.schedulers import all_schedulers
+    pts = [Patient(i + 1, a, b, pr, 30) for i, (a, b, pr) in enumerate(config.CHEATSHEET_EXAMPLE)]
+    charts = {tuple(run_wave(pts, s, 10).timeline) for s in all_schedulers()}
+    assert len(charts) == 5
