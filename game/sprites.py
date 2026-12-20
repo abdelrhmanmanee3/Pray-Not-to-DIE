@@ -133,11 +133,12 @@ class Animation:
 
 class PatientSprite:
     """A patient in bed. States: sick (breathing loop), healing (plays once,
-    then holds healed), healed (hold), dead (fades to grey)."""
+    then holds healed), healed (holds, then fades out: discharged), dead (fades to grey)."""
 
-    def __init__(self, assets, character, width):
+    def __init__(self, assets, character, width, discharge=True):
         f = bed_frames(assets, character, width)
         self.character = character
+        self.discharge = discharge          # False: a healed patient stays visible (debug gallery)
         self.breathing = Animation(f["breathing"], config.BREATH_PERIOD, loop=True)
         self.healing = Animation(f["healing"], config.HEAL_ANIM_SECONDS, loop=False)
         self.sick_frame = f["healing"][0]
@@ -165,7 +166,18 @@ class PatientSprite:
             return self.dead_frame
         return self.breathing.frame_at(self.t)
 
+    def gone(self):
+        """Healed and fully faded out: the bed is empty again."""
+        return (self.discharge and self.state == "healed"
+                and self.t >= config.HEALED_FADE_DELAY + config.HEALED_FADE_SECONDS)
+
     def draw(self, surf, midbottom, alpha=255):
+        if self.discharge and self.state == "healed" and self.t > config.HEALED_FADE_DELAY:
+            # discharged: fade out after the healing sequence (real seconds, so it always plays fully)
+            k = min(1.0, (self.t - config.HEALED_FADE_DELAY) / config.HEALED_FADE_SECONDS)
+            alpha = round(alpha * (1 - k))
+            if alpha <= 0:
+                return None
         img = self.image()
         rect = img.get_rect(midbottom=midbottom)
         if self.state == "dead" and self.t < config.DEATH_FADE_SECONDS:

@@ -16,7 +16,7 @@ from core.metrics import compute, patient_metrics
 from core.patient import priority_to_pips
 from core.run import save_run
 from core.schedulers import SJF, SRTF, PlayerChoice, all_schedulers
-from game import effects, sprites, ui
+from game import effects, sprites, ui, walkers
 from game.app import set_cursor
 from game.clock import SimClock
 from game.map_view import MapView
@@ -81,6 +81,10 @@ class SimState(State):
         self.hand_image = (self.assets.load_raw(config.REAPER_HAND_IMAGE)
                            if self.assets.exists(config.REAPER_HAND_IMAGE) else None)
         self.walk_paths = {}                           # Walk -> screen points along the corridors
+        # patients walking in and out (cosmetic). Those arriving at t=0 need a short
+        # "doors open" intro before the clock starts, so they can reach their beds.
+        self.walkers = walkers.Walkers(self.map, self.assets, self.patients, self.characters)
+        self.intro_left = self.walkers.lead            # ticks of intro still to play
         n = len(config.SPEEDS) + 1
         bx, by, bw, bh = L["speed_buttons"]
         self.speed_rects = [pygame.Rect(bx + i * L["speed_step"], by, bw, bh) for i in range(n)]
@@ -92,6 +96,15 @@ class SimState(State):
         if self.end_time is not None:
             return min(self.clock.time, self.end_time)
         return min(self.clock.time, self.sim.t)
+
+    @property
+    def walk_time(self):
+        """Time for the walking patients: negative during the intro, then the clock."""
+        return -self.intro_left if self.intro_left > 0 else self.clock.time
+
+    @property
+    def intro(self):
+        return self.intro_left > 0
 
     def bed_pos(self, pid):
         """Bottom-centre of patient pid's bed on screen (patient i sleeps in bed i)."""
@@ -190,6 +203,9 @@ class SimState(State):
         """Mode 2: send the doctor to patient pid. If he is busy (treating or walking)
         this is a preemption when the wave allows it (MODE2_PREEMPTION_FROM_WAVE),
         else it only queues who is next. The engine applies it at the next tick."""
+        if self.intro:
+            self.say("Wait: the patients are still walking in")
+            return
         p = next((q for q in self.patients if q.id == pid), None)
         st = self.state_of(p) if p else "absent"
         problem = {"absent": f"Bed {pid} is empty (patient arrives at t={p.arrival})" if p else f"Bed {pid} is empty",
@@ -206,12 +222,17 @@ class SimState(State):
             self.clock.paused = False      # first pick starts the wave
 
     def choosable(self, p):
-        return self.state_of(p) == "waiting"
+        return not self.intro and self.state_of(p) == "waiting"
 
     # ------------------------------------------------------------ update
     def update(self, dt):
         self.t += dt
-        self.clock.advance(dt)
+        if self.intro:
+            # doors-open intro: only the walking patients move, the wave clock waits
+            if not self.menu_open():
+                self.intro_left = max(0.0, self.intro_left - dt * self.clock.speed / config.SECONDS_PER_TICK)
+        else:
+            self.clock.advance(dt)
         if self.mode == config.MODE_PLAY and not self.clock.paused:
             # one engine tick starts each time the clock reaches the next whole tick
             while self.clock.time >= self.sim.t and not self.sim.over and not self.sim.all_resolved:
@@ -378,7 +399,8 @@ class SimState(State):
                 ui.glow_rect(surf, bed, config.C_BLUE, 1.2, width=10)
             elif bed.collidepoint(mouse):
                 ui.glow_rect(surf, bed, config.C_GLOW, 0.8, width=10)
-        if st != "absent":                      # before arrival the map's empty bed shows
+        if self.walkers.in_bed(p, self.walk_time):   # empty map bed until they have walked in;
+                                                     # healed patients fade out (PatientSprite)
             spr.draw(surf, (x, y))
 
         # label row above the bed: [number] gems [box], then a thin remaining-time bar.
@@ -535,7 +557,12 @@ class SimState(State):
         mouse = self.app.mouse_pos()
         for p in self.patients:
             self.draw_bed(surf, p, mouse)
-        self.draw_doctor(surf)
+        # walking patients and the doctor, back to front (lower on screen = in front)
+        people = [(y, lambda w=w, walk=walk: w.draw(surf, walk, self.walk_time))
+                  for y, w, walk in self.walkers.drawables(self.walk_time)]
+        people.append((self.doctor_place()[0].y, lambda: self.draw_doctor(surf)))
+        for _, draw in sorted(people, key=lambda item: item[0]):
+            draw()
         for f in self.fx:
             if not isinstance(f, effects.DeathFlicker):
                 f.draw(surf)
@@ -547,7 +574,9 @@ class SimState(State):
         for f in self.fx:
             if isinstance(f, effects.DeathFlicker):        # on top of everything
                 f.draw(surf)
-        if self.clock.paused and self.waiting_first_pick():
+        if self.intro:
+            ui.glow_text(surf, self.assets, "THE DOORS OPEN...", 64, L["center_msg"], anchor="center")
+        elif self.clock.paused and self.waiting_first_pick():
             ui.glow_text(surf, self.assets, "PICK A PATIENT TO START", 80, L["center_msg"], anchor="center")
         if self.menu_open():
             self.draw_pause_menu(surf)

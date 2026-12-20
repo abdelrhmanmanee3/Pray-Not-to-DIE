@@ -159,12 +159,45 @@ PATIENT_SHEET_FRAMES = {"walk_down": (0, 4), "walk_left": (4, 4), "walk_right": 
                         "walk_up": (12, 4), "idle": (16, 1), "sitting": (17, 1),
                         "in_bed": (18, 1), "death": (19, 1)}   # (first column, count)
 
+# Patient walk cycles. tools/split_walk_sheets.py cuts the AI walk sheets into
+# assets/patients_walk/<name>/walk_<dir>_<n>.png (tight crop, transparent,
+# like the doctor's frames). Walking left = walking right, flipped in code.
+PATIENT_WALK_DIR = "patients_walk"
+WALK_SHEET_ROWS = ["walk_down", "walk_right", "walk_up"]   # row order on every sheet
+WALK_SHEET_COLS = 4                                        # Higgsfield sheets: 3 x 4
+WALK_SHEET_COLS_OVERRIDE = {"Grandma_2": 2, "Kid_2": 2, "Worker": 2, "women": 2,
+                            "fa7l": 2, "fa7l_2": 2, "fa7l_3": 2}   # Gemini sheets: 3 x 2
+# Columns to keep, counted from 1, where an AI sheet drew a wrong frame (the doctor,
+# or the wrong facing). Anything not listed keeps every column.
+WALK_SHEET_GOOD_FRAMES = {
+    "Baker":   {"walk_right": [1, 2, 3]},
+    "Boy":     {"walk_right": [3, 4], "walk_up": [3, 4]},
+    "Farmer":  {"walk_right": [3, 4]},
+    "Grandma": {"walk_right": [1, 2, 4]},
+    "Kid":     {"walk_right": [2, 3, 4]},
+}
+PATIENT_WALK_SPEED = 260       # map pixels per tick (the doctor walks 300). Cosmetic only:
+                               # a patient sets off early enough to lie down exactly at their AT
+PATIENT_WALK_CYCLE = 0.6       # seconds at 1x for one full cycle (left step + right step)
+PATIENT_WALK_BOB = 2           # px: small bounce per step (some sheets barely move the legs)
+PATIENT_WALK_SPREAD = (10, 6)  # px: patients sharing a corridor walk side by side, not on top
+PATIENT_WALK_HEIGHT = 85       # px, same as the doctor's frames
+PATIENT_WALK_HEIGHT_OVERRIDE = {"Kid": 66, "Kid_2": 66}     # children are shorter
+# Background test for the walk sheets. Their "magenta" drifts (e.g. (251,54,242),
+# (252,28,200), grid lines (223,19,174)), too far for KEY_TOLERANCE, so a pixel is
+# background when red and blue are both high and green is far below both.
+WALK_KEY_MIN_RED = 150
+WALK_KEY_MIN_BLUE = 140
+WALK_KEY_GREEN_RATIO = 0.4     # green < this * min(red, blue)
+
 # --------------------------------------------------------------------------
 # Animation
 # --------------------------------------------------------------------------
 BREATH_PERIOD = 2.4            # seconds per breath (sick loop, done in code)
 BREATH_SQUASH = 0.015          # vertical scale change while breathing
 HEAL_ANIM_SECONDS = 1.4        # healing sequence plays once in this time
+HEALED_FADE_DELAY = 0.8        # seconds a healed patient stays in bed after the healing sequence
+HEALED_FADE_SECONDS = 1.2      # ...then fades out (discharged): the bed is empty again
 DEATH_FADE_SECONDS = 1.0
 
 # --------------------------------------------------------------------------
@@ -434,13 +467,14 @@ LAYOUT = {
             7: {"rect": (605, 137, 43, 70), "node": "bed7", "face": "left"},
             8: {"rect": (740, 137, 43, 70), "node": "bed8", "face": "right"},
         },
-        "spawn": "spawn",                # front door: patients appear here
+        "spawn": "spawn",                # patients walk in from here (stone path, west door)
         "exit": "exit",                  # healed patients leave here
         "desk": "desk",                  # doctor's idle spot in the office
         "waypoints": {                   # name -> (x, y), feet positions
             "desk": (432, 262), "office_hall": (402, 300), "c_office": (402, 382),
             "recep_top": (405, 450), "recep_left": (350, 470), "recep_low": (350, 545),
-            "recep_door": (403, 585), "spawn": (403, 668),
+            "recep_door": (403, 585),
+            "spawn": (0, 396), "west_door": (232, 392),     # stone path at the left edge, west door
             "c_mid": (738, 382), "mid_door": (738, 300), "mid_in": (700, 240),
             "bed7": (672, 212), "bed8": (722, 212),
             "c_br": (952, 382), "br_door": (952, 440), "br_mid": (952, 530), "br_low": (952, 632),
@@ -452,7 +486,8 @@ LAYOUT = {
         "links": [                       # walkable connections (both directions)
             ("desk", "office_hall"), ("office_hall", "c_office"),
             ("c_office", "recep_top"), ("recep_top", "recep_left"), ("recep_left", "recep_low"),
-            ("recep_low", "recep_door"), ("recep_door", "spawn"),
+            ("recep_low", "recep_door"),
+            ("spawn", "west_door"), ("west_door", "c_office"),
             ("c_office", "c_mid"), ("c_mid", "c_br"), ("c_br", "c_tr"), ("c_tr", "c_right"),
             ("c_right", "exit"),
             ("c_mid", "mid_door"), ("mid_door", "mid_in"), ("mid_in", "bed7"), ("mid_in", "bed8"),

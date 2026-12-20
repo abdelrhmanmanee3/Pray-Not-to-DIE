@@ -16,7 +16,8 @@ class DebugState(State):
         super().__init__(app)
         self.back = back
         L = config.LAYOUT["debug"]
-        self.sprites = {c: [sprites.PatientSprite(self.assets, c, L["sprite_width"]) for _ in STATES]
+        self.sprites = {c: [sprites.PatientSprite(self.assets, c, L["sprite_width"], discharge=False)
+                            for _ in STATES]
                         for c in config.CHARACTERS}
         for group in self.sprites.values():
             for spr, st in zip(group, STATES):
