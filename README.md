@@ -2,7 +2,7 @@
 
 An OS CPU-scheduling game: the doctor is the CPU, patients are processes.
 
-## Run (from this folder, D:\Game)
+## Run (from this folder)
 
     python -m venv .venv
     .venv\Scripts\python -m pip install -r requirements.txt
@@ -11,6 +11,16 @@ An OS CPU-scheduling game: the doctor is the CPU, patients are processes.
 Keys: F11 fullscreen, F2 animation debug screen. Inspect screen: 1-5 algorithm,
 M mode. SIM: SPACE pause, + / - speed; in "You're the Doctor" left-click (or 1-8)
 picks who is treated next, right-click (or Shift+1-8) interrupts now.
+
+## Build the exe
+
+    .venv\Scripts\python -m pip install -r requirements-build.txt
+    .venv\Scripts\python -m PyInstaller PrayNotToDie.spec --noconfirm
+
+Gives one `dist\PrayNotToDie.exe` (about 65 MB) with all the art, sound and the
+font inside; it runs on any Windows PC without Python. It starts in a few
+seconds (it unpacks itself first). The save and settings files are written
+next to the exe. The icon comes from `tools/make_icon.py`.
 
 ## Tests
 

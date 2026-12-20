@@ -184,9 +184,14 @@ class RunState:
         return totals("You", [r.player for r in self.records])
 
 
-def save_run(run: RunState, path: Optional[str] = None) -> None:
-    with open(path or config.SAVE_FILE, "w", encoding="utf-8") as f:
-        json.dump(run.to_dict(), f, indent=1)
+def save_run(run: RunState, path: Optional[str] = None) -> bool:
+    """Save the run; False if the folder is read-only (the game goes on, unsaved)."""
+    try:
+        with open(path or config.SAVE_FILE, "w", encoding="utf-8") as f:
+            json.dump(run.to_dict(), f, indent=1)
+        return True
+    except OSError:
+        return False
 
 
 def load_run(path: Optional[str] = None) -> Optional[RunState]:
@@ -200,5 +205,7 @@ def load_run(path: Optional[str] = None) -> Optional[RunState]:
 
 def delete_save(path: Optional[str] = None) -> None:
     path = path or config.SAVE_FILE
-    if os.path.exists(path):
+    try:
         os.remove(path)
+    except OSError:          # no save, or a read-only folder
+        pass

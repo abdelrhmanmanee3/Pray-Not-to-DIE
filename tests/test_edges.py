@@ -155,3 +155,13 @@ def test_broken_save_and_settings_files_are_ignored(tmp_path, monkeypatch, junk)
         assert a.state_name == "INSPECT"
     finally:
         pygame.quit()
+
+
+def test_read_only_save_folder_does_not_crash(app, monkeypatch, tmp_path):
+    blocked = tmp_path / "save.json"
+    blocked.mkdir()                             # a folder where the file should be: every write fails
+    monkeypatch.setattr(config, "SAVE_FILE", str(blocked))
+    s = start_wave(app, config.MODE_WATCH)
+    s.clock.set_speed(len(config.SPEEDS) - 1)
+    run_to_results(app)                         # the wave end saves: must not crash
+    app.start_run(seed=2)                       # a new run deletes the save: must not crash

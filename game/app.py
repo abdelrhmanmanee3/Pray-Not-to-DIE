@@ -3,6 +3,8 @@
 Every state draws on one 1920x1080 surface (`self.screen`); `present()` scales
 it into the window with black bars, and mouse positions are mapped back.
 """
+import os
+
 import pygame
 
 import config
@@ -63,6 +65,9 @@ class App:
         make_dpi_aware()
         pygame.init()
         pygame.display.set_caption(config.TITLE)
+        icon = os.path.join(config.ASSET_DIR, config.ICON_FILE)
+        if os.path.exists(icon):                  # window and taskbar icon (made by tools/make_icon.py)
+            pygame.display.set_icon(pygame.image.load(icon))
         self.window_size = window_size()
         self.window = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
         self.fullscreen = False

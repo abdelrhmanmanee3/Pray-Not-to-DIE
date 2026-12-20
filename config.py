@@ -4,6 +4,7 @@ Time unit of the simulation = 1 tick (one unit of CPU time).
 Screen positions are in the fixed 1920x1080 internal resolution.
 """
 import os
+import sys
 
 # --------------------------------------------------------------------------
 # Simulation (engine) values - used by core/, which never imports pygame
@@ -104,9 +105,15 @@ FONT_ANTIALIAS = False         # False = hard pixel edges, right for a pixel fon
 # --------------------------------------------------------------------------
 # Assets
 # --------------------------------------------------------------------------
-ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+# In the PyInstaller exe the bundled files are unpacked to a temporary folder
+# (sys._MEIPASS) that is deleted on exit, so the save and settings files go next
+# to the exe instead. From source, both are this folder.
+FROZEN = getattr(sys, "frozen", False)
+ROOT_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.dirname(sys.executable) if FROZEN else ROOT_DIR
 ASSET_DIR = os.path.join(ROOT_DIR, "assets")
-SAVE_FILE = os.path.join(ROOT_DIR, "save.json")   # the run in progress (deleted when it ends)
+SAVE_FILE = os.path.join(DATA_DIR, "save.json")   # the run in progress (deleted when it ends)
+ICON_FILE = "icon.png"                       # window icon; the exe uses assets/icon.ico
 FONT_FILE = "fonts/Jersey10-Regular.ttf"     # Jersey 10, OFL 1.1, see assets/fonts/OFL.txt
 FONT_SCALE = 1.3                             # Jersey 10 runs small: sizes in code are scaled by this
 MENU_BACKGROUND = "launch_screen.png"        # 2x upscale (2752x1536); drawn at INTERNAL_SIZE, so
@@ -294,7 +301,7 @@ COUNTDOWN_TICKS = 5            # inspect: tick sound for the last N seconds
 WAVE_WIN_MIN_STARS = 1         # results: win jingle from this many stars, else the fail sting
 
 # Player settings, saved between sessions (game/settings.py)
-SETTINGS_FILE = os.path.join(ROOT_DIR, "settings.json")
+SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 SETTINGS_DEFAULT = {"master": 0.8, "music": 0.6, "effects": 0.8, "muted": False,
                     "fullscreen": False, "hint": False}   # hint: Mode 2 shows the optimal next pick
 VOLUME_STEP = 0.1              # arrow keys on the settings screen
