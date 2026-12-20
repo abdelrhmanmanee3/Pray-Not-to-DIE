@@ -67,6 +67,7 @@ ASSET_DIR = os.path.join(ROOT_DIR, "assets")
 FONT_FILE = "fonts/Jersey10-Regular.ttf"     # Jersey 10, OFL 1.1, see assets/fonts/OFL.txt
 FONT_SCALE = 1.3                             # Jersey 10 runs small: sizes in code are scaled by this
 MENU_BACKGROUND = "Launch screen.jpeg"
+MAP_IMAGE = "map/hospital_map.jpeg"          # SIM background; LAYOUT["map"] uses its pixels
 
 # Magenta key-out for AI sheets with a #FF00FF background.
 KEY_COLOR = (255, 0, 255)
@@ -91,7 +92,7 @@ SHEETS = {
 # Doctor: one PNG per frame in assets/Doctor (tightly cropped, widths differ),
 # drawn anchored at the feet. animation -> (frame files, frames per second at 1x).
 DOCTOR_DIR = "Doctor"
-DOCTOR_SCALE = 2               # integer, nearest-neighbour: keeps the pixel art crisp
+DOCTOR_SCALE = 1               # integer, nearest-neighbour: keeps the pixel art crisp
 DOCTOR_ANIMS = {
     "walk_down":  (["01_walk_down_1", "02_walk_down_2", "03_walk_down_3", "04_walk_down_4"], 8),
     "walk_left":  (["05_walk_left_1", "06_walk_left_2", "07_walk_left_3", "08_walk_left_4"], 8),
@@ -197,18 +198,14 @@ LAYOUT = {
         "mode": (700, 992, 560, 70),
         "start_now": (1560, 992, 320, 70),
     },
-    "sim": {
-        "room": (30, 30, 1380, 770),
-        "bed_x": (202, 547, 892, 1237),   # bed centres, 4 per row
-        "bed_y": (410, 770),              # bed bottoms, 2 rows
-        "bed_width": 128,
-        "doctor_offset": (100, -40),      # feet position, from a bed's bottom-centre
-        "doctor_home": (720, 500),
-        "stats": (1440, 30, 450, 770),
-        "gantt": (30, 820, 1860, 150),
-        "controls": (30, 988, 1860, 76),
-        "speed_buttons": (1090, 996, 110, 60),   # first button, then step right
-        "speed_step": 125,
+    "sim": {                              # HUD over the map (screen pixels); kept off the rooms
+        "controls": (0, 0, 1920, 70),     # top bar
+        "speed_buttons": (1500, 7, 90, 56),   # first button, then step right
+        "speed_step": 102,
+        "stats": (1625, 80, 285, 835),    # right edge of the map is grass
+        "gantt": (20, 925, 1590, 145),    # bottom edge of the map is grass
+        "center_msg": (960, 540),         # PAUSED / WAVE OVER
+        "bed_label_gems": 9,              # gem size above each bed
     },
     "results": {
         "title": (960, 30),
@@ -230,6 +227,57 @@ LAYOUT = {
         "verdict": (960, 790),
         "menu": (1200, 992, 320, 70),
         "exit": (1560, 992, 320, 70),
+    },
+    # Hospital map, in MAP IMAGE PIXELS (1344x756), not screen pixels: the game
+    # scales them to 1920x1080 when drawing. F3 on the SIM screen draws all of this.
+    "map": {
+        "image_size": (1344, 756),
+        "rooms": {                       # (x, y, w, h)
+            "office": (215, 95, 295, 185),
+            "ward_middle": (545, 82, 290, 195),         # beds 7-8
+            "ward_top_right": (865, 97, 262, 180),      # beds 5-6
+            "corridor": (215, 355, 910, 52),
+            "reception": (215, 405, 378, 240),          # waiting room = ready queue
+            "ward_bottom_right": (775, 405, 352, 240),  # beds 1-4
+        },
+        # bed: rect = the baked bed on the map; node = waypoint where the doctor
+        # stands; face = which way the doctor looks while treating
+        "beds": {
+            1: {"rect": (830, 465, 43, 70), "node": "bed1", "face": "left"},
+            2: {"rect": (1030, 465, 43, 70), "node": "bed2", "face": "right"},
+            3: {"rect": (830, 567, 43, 68), "node": "bed3", "face": "left"},
+            4: {"rect": (1030, 567, 43, 68), "node": "bed4", "face": "right"},
+            5: {"rect": (920, 157, 43, 68), "node": "bed5", "face": "left"},
+            6: {"rect": (1030, 157, 43, 68), "node": "bed6", "face": "right"},
+            7: {"rect": (605, 137, 43, 70), "node": "bed7", "face": "left"},
+            8: {"rect": (740, 137, 43, 70), "node": "bed8", "face": "right"},
+        },
+        "spawn": "spawn",                # front door: patients appear here
+        "exit": "exit",                  # healed patients leave here
+        "desk": "desk",                  # doctor's idle spot in the office
+        "waypoints": {                   # name -> (x, y), feet positions
+            "desk": (432, 262), "office_hall": (402, 300), "c_office": (402, 382),
+            "recep_top": (405, 450), "recep_left": (350, 470), "recep_low": (350, 545),
+            "recep_door": (403, 585), "spawn": (403, 668),
+            "c_mid": (738, 382), "mid_door": (738, 300), "mid_in": (700, 240),
+            "bed7": (672, 212), "bed8": (722, 212),
+            "c_br": (952, 382), "br_door": (952, 440), "br_mid": (952, 530), "br_low": (952, 632),
+            "bed1": (905, 530), "bed3": (905, 632), "bed2": (1000, 530), "bed4": (1000, 632),
+            "c_tr": (995, 382), "tr_door": (995, 300), "tr_in": (997, 258),
+            "bed5": (975, 228), "bed6": (1015, 228),
+            "c_right": (1100, 382), "exit": (1175, 368),
+        },
+        "links": [                       # walkable connections (both directions)
+            ("desk", "office_hall"), ("office_hall", "c_office"),
+            ("c_office", "recep_top"), ("recep_top", "recep_left"), ("recep_left", "recep_low"),
+            ("recep_low", "recep_door"), ("recep_door", "spawn"),
+            ("c_office", "c_mid"), ("c_mid", "c_br"), ("c_br", "c_tr"), ("c_tr", "c_right"),
+            ("c_right", "exit"),
+            ("c_mid", "mid_door"), ("mid_door", "mid_in"), ("mid_in", "bed7"), ("mid_in", "bed8"),
+            ("c_tr", "tr_door"), ("tr_door", "tr_in"), ("tr_in", "bed5"), ("tr_in", "bed6"),
+            ("c_br", "br_door"), ("br_door", "br_mid"), ("br_mid", "br_low"),
+            ("br_mid", "bed1"), ("br_mid", "bed2"), ("br_low", "bed3"), ("br_low", "bed4"),
+        ],
     },
     "debug": {
         "origin": (40, 90), "cell": (440, 238), "cols": 4,

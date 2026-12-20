@@ -1,4 +1,4 @@
-"""SIM screen: one room with 8 beds and the doctor, a live Gantt strip and live stats.
+"""SIM screen: the hospital map with 8 beds and the doctor, a live Gantt strip and live stats.
 
 Mode 1 "Watch the Doctor": the whole wave is computed first with run_wave(),
 then its timeline and events are replayed against the clock.
@@ -15,25 +15,10 @@ from core.patient import priority_to_pips
 from core.schedulers import PlayerChoice, all_schedulers
 from game import sprites, ui
 from game.clock import SimClock
+from game.map_view import MapView
 from game.states.base import State
 
 L = config.LAYOUT["sim"]
-
-
-def room_background():
-    """Code-drawn ward: wooden wall, wainscot, checkered floor."""
-    surf = pygame.Surface(pygame.Rect(L["room"]).size)
-    w, h = surf.get_size()
-    tile = 48
-    for y in range(0, h, tile):
-        for x in range(0, w, tile):
-            light = (x // tile + y // tile) % 2 == 0
-            surf.fill((214, 190, 150) if light else (190, 160, 120), (x, y, tile, tile))
-    ui.wood(surf, (0, 0, w, 120), plank=30, border=0, rivets=False)
-    pygame.draw.rect(surf, (150, 196, 186), (0, 120, w, 40))          # pale green wainscot
-    pygame.draw.line(surf, config.C_WOOD_DARK, (0, 160), (w, 160), 6)
-    pygame.draw.rect(surf, config.C_IRON, surf.get_rect(), 6)
-    return surf
 
 
 class SimState(State):
@@ -64,14 +49,16 @@ class SimState(State):
             self.algorithm, self.preemptive = PlayerChoice.name, False
             self.end_time = None
             self.clock.paused = True       # time starts with the player's first pick
-        self.sprites = {p.id: sprites.PatientSprite(self.assets, self.characters[p.id], L["bed_width"])
+        self.map = MapView(self.assets)
+        self.show_map_debug = False                    # F3
+        bed_w = self.map.bed_rect(1).width
+        self.sprites = {p.id: sprites.PatientSprite(self.assets, self.characters[p.id], bed_w)
                         for p in self.patients}
         self.event_index = 0                           # events already shown
         self.log = []                                  # last events, newest last
         self.finished_at = None                        # real time when the wave ended
-        self.doctor = pygame.Vector2(L["doctor_home"])          # feet position
+        self.doctor = pygame.Vector2(self.map.node_screen(self.map.layout["desk"]))   # feet position
         self.doctor_sprite = sprites.DoctorSprite(self.assets)
-        self.room = room_background()
         n = len(config.SPEEDS) + 1
         bx, by, bw, bh = L["speed_buttons"]
         self.speed_rects = [pygame.Rect(bx + i * L["speed_step"], by, bw, bh) for i in range(n)]
@@ -85,8 +72,8 @@ class SimState(State):
         return min(self.clock.time, self.sim.t)
 
     def bed_pos(self, pid):
-        i = pid - 1
-        return (L["bed_x"][i % 4], L["bed_y"][i // 4])
+        """Bottom-centre of patient pid's bed on screen (patient i sleeps in bed i)."""
+        return self.map.bed_rect(pid).midbottom
 
     def state_of(self, p):
         """What the screen shows for patient p at the current time."""
@@ -115,15 +102,15 @@ class SimState(State):
         return self.timeline[tick] if tick < len(self.timeline) else None
 
     def bed_rect(self, pid):
-        """Clickable area: the bed itself, not the glow above it."""
-        x, y = self.bed_pos(pid)
-        w = L["bed_width"]
-        return pygame.Rect(x - w // 2, y - int(w * 2.05), w, int(w * 2.05))
+        """Clickable area: the bed on the map."""
+        return self.map.bed_rect(pid)
 
     # ------------------------------------------------------------ input
     def handle(self, event):
         if event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_SPACE:
+            if event.key == pygame.K_F3:
+                self.show_map_debug = not self.show_map_debug
+            elif event.key == pygame.K_SPACE:
                 self.clock.toggle_pause()
             elif event.key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
                 self.clock.faster()
@@ -188,9 +175,8 @@ class SimState(State):
         if pid == SWITCH and self.mode == config.MODE_PLAY and self.sim.current is not None:
             pid = self.sim.current.id
         if isinstance(pid, int):
-            x, y = self.bed_pos(pid)
-            return pygame.Vector2(x + L["doctor_offset"][0], y + L["doctor_offset"][1])
-        return pygame.Vector2(L["doctor_home"])
+            return pygame.Vector2(self.map.node_screen(self.map.graph.bed_node(pid)))
+        return pygame.Vector2(self.map.node_screen(self.map.layout["desk"]))
 
     def move_doctor(self, dt):
         speed = 0 if self.clock.paused else self.clock.speed
@@ -244,50 +230,47 @@ class SimState(State):
         spr = self.sprites[p.id]
         bed = self.bed_rect(p.id)
         if st == "treating":
-            ui.glow_rect(surf, bed, config.C_GREEN, 0.9 + 0.5 * ui.pulse(self.t))
+            ui.glow_rect(surf, bed, config.C_GREEN, 0.9 + 0.5 * ui.pulse(self.t), width=10)
         elif self.mode == config.MODE_PLAY and st == "waiting":
             if self.player.next_id == p.id:
-                ui.glow_rect(surf, bed, config.C_BLUE, 1.2)
+                ui.glow_rect(surf, bed, config.C_BLUE, 1.2, width=10)
             elif bed.collidepoint(mouse):
-                ui.glow_rect(surf, bed, config.C_GLOW, 0.8)
-        spr.draw(surf, (x, y), alpha=70 if st == "absent" else 255)
+                ui.glow_rect(surf, bed, config.C_GLOW, 0.8, width=10)
+        if st != "absent":                      # before arrival the map's empty bed shows
+            spr.draw(surf, (x, y))
 
-        # name plate under the bed: bed number, BT and priority gems
-        plate = pygame.Rect(0, 0, 170, 34)
-        plate.midtop = (x, y + 2)
-        pygame.draw.rect(surf, config.C_WOOD_DARK, plate, border_radius=5)
-        pygame.draw.rect(surf, config.C_IRON_LIGHT, plate, 2, border_radius=5)
-        ui.text(surf, a, f"P{p.id}  BT{p.burst}", 22, (plate.x + 8, plate.centery), config.C_CREAM, anchor="midleft")
-        ui.gems(surf, plate.x + 98, plate.y + 10, priority_to_pips(p.priority), size=11, gap=2)
+        # label row above the bed: number plaque + priority gems, then a thin bar
+        top = y - int(bed.width * 2.05) - 6    # top of the bed sprite (taller than the map bed)
+        g = L["bed_label_gems"]
+        row_w = 22 + 4 + 5 * (g + 2)
+        rx = x - row_w // 2
+        plaque = pygame.Rect(rx, top - 30, 22, 22)
+        pygame.draw.rect(surf, config.C_WOOD_DARK, plaque, border_radius=4)
+        pygame.draw.rect(surf, config.C_GLOW, plaque, 2, border_radius=4)
+        ui.text(surf, a, str(p.id), 20, plaque.center, config.C_CREAM, anchor="center")
+        ui.gems(surf, rx + 26, top - 24, priority_to_pips(p.priority), size=g, gap=2)
+        if st in ("waiting", "treating"):
+            left = 1 - self.treated_so_far(p) / p.burst          # remaining treatment time
+            bar = pygame.Rect(x - bed.width // 2, top - 5, bed.width, 5)
+            pygame.draw.rect(surf, (20, 20, 20), bar)
+            pygame.draw.rect(surf, config.C_GREEN, (bar.x, bar.y, round(bar.w * left), bar.h))
 
-        top = y - int(L["bed_width"] * 2.2)       # just above the headboard
+        status = None
         if st == "absent":
-            ui.glow_text(surf, a, f"arrives t={p.arrival}", 26, (x, bed.centery), anchor="center")
+            status = (f"arrives t={p.arrival}", config.C_CREAM)
         elif st == "waiting" and (p.start_time is None or self.now < p.start_time):
-            # death rule: must START treatment before the deadline (config.DEADLINE_RANGE);
-            # nobody outlives the wave either
+            # death rule: must START treatment before the deadline (config.DEADLINE_RANGE)
             left = max(0.0, min(p.deadline_time, config.WAVE_LENGTH) - self.now)
-            frac = min(1.0, left / p.deadline)
-            bar = pygame.Rect(x - 60, top, 120, 12)
-            pygame.draw.rect(surf, (30, 20, 20), bar, border_radius=4)
-            color = config.C_RED if left <= 3 else (230, 160, 60)
-            pygame.draw.rect(surf, color, (bar.x, bar.y, int(bar.w * frac), bar.h), border_radius=4)
-            ui.glow_text(surf, a, f"dies in {left:.0f}", 24, (x, top - 4), color, glow=(0, 0, 0), anchor="midbottom")
-        elif st in ("treating", "waiting"):
-            frac = self.treated_so_far(p) / p.burst
-            bar = pygame.Rect(x - 60, top, 120, 12)
-            pygame.draw.rect(surf, (20, 30, 20), bar, border_radius=4)
-            pygame.draw.rect(surf, config.C_GREEN, (bar.x, bar.y, int(bar.w * frac), bar.h), border_radius=4)
-            label = "treating" if st == "treating" else "interrupted"
-            ui.glow_text(surf, a, label, 24, (x, top - 4), config.C_GREEN if st == "treating" else config.C_GLOW,
-                         glow=(0, 0, 0), anchor="midbottom")
+            status = (f"dies in {left:.0f}", config.C_RED if left <= 3 else (240, 170, 60))
         elif st == "healed":
-            ui.glow_text(surf, a, "HEALED", 28, (x, top), config.C_GREEN, glow=config.C_GREEN, anchor="midbottom")
+            status = ("HEALED", config.C_GREEN)
         elif st == "dead":
-            ui.glow_text(surf, a, "DIED", 30, (x, top), config.C_RED, glow=config.C_RED, anchor="midbottom")
+            status = ("DIED", config.C_RED)
+        if status:
+            ui.glow_text(surf, a, status[0], 22, (x, top - 32), status[1], glow=(0, 0, 0), anchor="midbottom")
         if self.mode == config.MODE_PLAY and self.player.next_id == p.id and st in ("waiting", "treating"):
-            ui.glow_text(surf, a, "NEXT" if not self.player.interrupt else "INTERRUPT", 26,
-                         (x, bed.top + 30), config.C_BLUE, glow=config.C_BLUE, anchor="center")
+            ui.glow_text(surf, a, "NEXT" if not self.player.interrupt else "INTERRUPT", 22,
+                         bed.center, config.C_BLUE, glow=(0, 0, 0), anchor="center")
 
     def draw_doctor(self, surf):
         feet = (int(self.doctor.x), int(self.doctor.y))
@@ -302,19 +285,17 @@ class SimState(State):
         a = self.assets
         box = pygame.Rect(L["stats"])
         ui.wood(surf, box)
-        x = box.x + 30
-        y = box.y + 26
+        x = box.x + 22
+        y = box.y + 22
         title = "WATCH THE DOCTOR" if self.mode == config.MODE_WATCH else "YOU'RE THE DOCTOR"
-        ui.glow_text(surf, a, title, 36, (x, y))
-        y += 50
-        ui.text(surf, a, f"Wave {self.run.wave}/{config.TOTAL_WAVES}   {self.algorithm}", 28, (x, y))
+        ui.glow_text(surf, a, title, 26, (x, y))
         y += 40
-        ui.text(surf, a, f"Time  t = {int(self.now)} / {config.WAVE_LENGTH}", 30, (x, y), config.C_GLOW)
-        y += 44
+        ui.text(surf, a, f"Time  t = {int(self.now)} / {config.WAVE_LENGTH}", 26, (x, y), config.C_GLOW)
+        y += 36
         cpu = self.cpu_now()
         cpu_txt = "idle" if cpu is None else "context switch" if cpu == SWITCH else f"treating P{cpu}"
-        ui.text(surf, a, f"Doctor (CPU): {cpu_txt}", 28, (x, y))
-        y += 50
+        ui.text(surf, a, f"CPU: {cpu_txt}", 24, (x, y))
+        y += 44
         # live averages over the patients who are already healed or dead
         now = self.now
         done = [patient_metrics(p) for p in self.patients
@@ -325,30 +306,35 @@ class SimState(State):
                 ("Avg turnaround", sum(m.turnaround for m in done) / n),
                 ("Avg response", sum(m.response for m in done) / n)]
         for label, v in rows:
-            ui.text(surf, a, label, 28, (x, y))
-            ui.text(surf, a, f"{v:.2f}" if done else "-", 28, (box.right - 30, y), config.C_CREAM, anchor="topright")
-            y += 36
+            ui.text(surf, a, label, 24, (x, y))
+            ui.text(surf, a, f"{v:.2f}" if done else "-", 24, (box.right - 22, y), config.C_CREAM, anchor="topright")
+            y += 32
         states = [self.state_of(p) for p in self.patients]
         y += 8
-        ui.text(surf, a, f"Healed {states.count('healed')}   Died {states.count('dead')}   "
-                         f"Waiting {states.count('waiting')}", 28, (x, y))
-        y += 50
-        ui.text(surf, a, "EVENTS", 26, (x, y), config.C_GLOW)
-        y += 32
+        for label, n in (("Healed", states.count("healed")), ("Lost", states.count("dead")),
+                         ("Waiting", states.count("waiting"))):
+            ui.text(surf, a, label, 24, (x, y))
+            ui.text(surf, a, str(n), 24, (box.right - 22, y), config.C_CREAM, anchor="topright")
+            y += 32
+        y += 14
+        ui.text(surf, a, "EVENTS", 22, (x, y), config.C_GLOW)
+        y += 28
         for line in self.log:
             color = config.C_RED if "DIED" in line else config.C_CREAM
-            ui.text(surf, a, line, 24, (x, y), color)
-            y += 28
+            ui.text(surf, a, line, 19, (x, y), color)
+            y += 24
 
     def draw_controls(self, surf):
         a = self.assets
-        ui.wood(surf, L["controls"], plank=38, rivets=False)
+        ui.wood(surf, L["controls"], plank=35, rivets=False)
         cx, cy = L["controls"][0] + 24, L["controls"][1] + L["controls"][3] // 2
+        ui.glow_text(surf, a, f"WAVE {self.run.wave}/{config.TOTAL_WAVES}   {self.algorithm}", 30, (cx, cy),
+                     anchor="midleft")
         if self.mode == config.MODE_PLAY:
-            hint = "Left-click / 1-8: treat next    Right-click / Shift+1-8: interrupt now (costs a context switch)"
+            hint = "Click / 1-8: treat next    Right-click / Shift+1-8: interrupt now"
         else:
-            hint = "SPACE pause    + / - speed"
-        ui.text(surf, a, hint, 24, (cx, cy), config.C_CREAM, anchor="midleft")
+            hint = "SPACE pause    + / - speed    F3 map debug"
+        ui.text(surf, a, hint, 22, (560, cy), config.C_CREAM, anchor="midleft")
         mouse = self.app.mouse_pos()
         labels = ["PAUSE"] + [f"{s}x" for s in config.SPEEDS]
         for i, (r, label) in enumerate(zip(self.speed_rects, labels)):
@@ -356,9 +342,10 @@ class SimState(State):
             ui.signboard(surf, a, r, label, 26, hover=r.collidepoint(mouse), selected=active, chains=False)
 
     def draw(self, surf):
-        surf.fill(config.C_BG)
-        room = pygame.Rect(L["room"])
-        surf.blit(self.room, room)
+        self.map.draw_background(surf)
+        if self.show_map_debug:
+            self.map.draw_overlay(surf)
+            return
         mouse = self.app.mouse_pos()
         for p in self.patients:
             self.draw_bed(surf, p, mouse)
@@ -368,6 +355,6 @@ class SimState(State):
         self.draw_controls(surf)
         if self.clock.paused:
             msg = "PICK A PATIENT TO START" if self.mode == config.MODE_PLAY and self.sim.t == 0 else "PAUSED"
-            ui.glow_text(surf, self.assets, msg, 80, room.center, anchor="center")
+            ui.glow_text(surf, self.assets, msg, 80, L["center_msg"], anchor="center")
         if self.finished_at is not None:
-            ui.glow_text(surf, self.assets, "WAVE OVER", 80, room.center, config.C_GLOW, anchor="center")
+            ui.glow_text(surf, self.assets, "WAVE OVER", 80, L["center_msg"], config.C_GLOW, anchor="center")
