@@ -7,3 +7,4 @@ venv/
 .env
 *.zip
 save.json
+settings.json

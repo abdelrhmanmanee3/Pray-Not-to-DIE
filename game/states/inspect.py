@@ -1,5 +1,5 @@
 """Inspect screen: look at the 8 patients of the wave, pick an algorithm
-(keys 1-5) and the mode (M), then START NOW or wait for the countdown."""
+(keys 1-5) and the mode (TAB), then START NOW or wait for the countdown."""
 import math
 
 import pygame
@@ -36,6 +36,7 @@ class InspectState(State):
                            for i in range(len(config.ALGORITHMS))]
         self.start_rect = pygame.Rect(L["start_now"])
         self.help_rect = pygame.Rect(L["help_button"])
+        self.hover_algo, self.hover_time = None, 0.0    # tooltip after TOOLTIP_DELAY
         self.mode_rects = {config.MODE_WATCH: pygame.Rect(L["mode_watch"]),
                            config.MODE_PLAY: pygame.Rect(L["mode_play"])}
 
@@ -47,7 +48,7 @@ class InspectState(State):
         if event.type == pygame.KEYDOWN:
             if pygame.K_1 <= event.key <= pygame.K_5 and self.run.mode == config.MODE_WATCH:
                 self.run.algorithm_index = event.key - pygame.K_1
-            elif event.key == pygame.K_m:
+            elif event.key == pygame.K_TAB:          # (M is the global mute key)
                 self.toggle_mode()
             elif event.key == pygame.K_h:
                 self.open_help()
@@ -71,7 +72,15 @@ class InspectState(State):
 
     def update(self, dt):
         self.t += dt
+        mouse = self.app.mouse_pos()
+        over = next((i for i, r in enumerate(self.algo_rects) if r.collidepoint(mouse)), None)
+        self.hover_time = self.hover_time + dt if over == self.hover_algo and over is not None else 0.0
+        self.hover_algo = over
+        before = math.ceil(self.time_left)
         self.time_left -= dt
+        now = math.ceil(self.time_left)
+        if now < before and 0 < now <= config.COUNTDOWN_TICKS:     # last seconds: tick
+            self.app.audio.play("tick")
         if self.time_left <= 0:
             self.start_wave()
 
@@ -115,6 +124,27 @@ class InspectState(State):
             if wave in done:                    # its stars under the box
                 for k in range(3):
                     ui.star(surf, (box.centerx - 17 + k * 17, box.bottom + 15), 9, k < done[wave].score.stars)
+
+    def draw_tooltip(self, surf):
+        """Cheat-sheet lines of the hovered algorithm, above its sign."""
+        a = self.assets
+        name = config.ALGORITHMS[self.hover_algo][0]
+        lines, strength, weakness = config.ALGO_HELP[name]
+        rows = [(lines[0], config.C_CREAM), (lines[1], config.C_CREAM),
+                ("+ " + strength, (150, 220, 130)), ("- " + weakness, (240, 130, 110))]
+        imgs = [a.text(s, 22, c) for s, c in rows]
+        w = max(i.get_width() for i in imgs) + 32
+        h = sum(i.get_height() for i in imgs) + 24
+        sign = self.algo_rects[self.hover_algo]
+        box = pygame.Rect(0, 0, w, h)
+        box.midbottom = (sign.centerx, sign.top - 22)
+        box.clamp_ip(pygame.Rect(10, 0, 1900, 1080))
+        pygame.draw.rect(surf, (24, 18, 16), box, border_radius=8)
+        pygame.draw.rect(surf, config.C_GLOW, box, 2, border_radius=8)
+        y = box.y + 12
+        for img in imgs:
+            surf.blit(img, (box.x + 16, y))
+            y += img.get_height()
 
     def draw_watch(self, surf, center):
         x, y = center
@@ -176,6 +206,8 @@ class InspectState(State):
             ui.text(surf, a, "Algorithms are off in Mode 2", 26, L["algo_hint"], config.C_GREY, anchor="topright")
         for i, (rect, (name, title, desc, pre)) in enumerate(zip(self.algo_rects, config.ALGORITHMS)):
             selected = watch and i == self.run.algorithm_index
+            if watch:
+                ui.clickable(rect)
             for cx in (rect.left + 30, rect.right - 30):          # hanging chains
                 pygame.draw.line(surf, config.C_IRON_LIGHT, (cx, rect.top - 16), (cx, rect.top), 3)
             if selected:
@@ -231,7 +263,7 @@ class InspectState(State):
         for mode, r in self.mode_rects.items():
             ui.signboard(surf, a, r, labels[mode], 28, hover=r.collidepoint(mouse),
                          selected=self.run.mode == mode, chains=False)
-        ui.text(surf, a, "M: switch mode", 20, (self.mode_rects[config.MODE_PLAY].right + 12, hy + 46),
+        ui.text(surf, a, "TAB: switch mode", 20, (self.mode_rects[config.MODE_PLAY].right + 12, hy + 46),
                 config.C_GREY, anchor="midleft")
         hover = self.start_rect.collidepoint(mouse)
         ui.glow_rect(surf, self.start_rect, config.C_GREEN, 0.9 + (0.6 if hover else 0.3) * ui.pulse(self.t))
@@ -251,3 +283,5 @@ class InspectState(State):
             self.draw_card(surf, pygame.Rect(ox + (i % 4) * (cw + gx), oy + (i // 4) * (ch + gy), cw, ch), p)
         self.draw_algorithms(surf)
         self.draw_bottom(surf)
+        if config.FX["tooltips"] and self.hover_algo is not None and self.hover_time >= config.TOOLTIP_DELAY:
+            self.draw_tooltip(surf)

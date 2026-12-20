@@ -26,9 +26,7 @@ class HelpState(State):
         self.t = 0.0
 
     def close(self):
-        self.app.fade_from = self.app.screen.copy()
-        self.app.fade_left = config.FADE_SECONDS
-        self.app.state, self.app.state_name = self.back
+        self.app.go_back(self.back)
 
     def handle(self, event):
         if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_h, pygame.K_RETURN):

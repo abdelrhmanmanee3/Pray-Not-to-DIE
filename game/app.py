@@ -6,7 +6,10 @@ it into the window with black bars, and mouse positions are mapped back.
 import pygame
 
 import config
+from game import ui
 from game.assets import Assets
+from game.audio import Audio
+from game.settings import load_settings, save_settings
 
 MOUSE_EVENTS = (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION)
 
@@ -28,21 +31,79 @@ class App:
         self.fullscreen = False
         self.screen = pygame.Surface(config.INTERNAL_SIZE)
         self.assets = Assets()
+        self.settings = load_settings()
+        self.audio = Audio(self.settings)
+        self.hover_rect = None       # button under the mouse (for the hover sound)
+        if self.settings["fullscreen"]:
+            self.toggle_fullscreen(save=False)
         self.run = None              # core.run.RunState while a run is going on
         self.running = True
         self.state = None
         self.state_name = None
         self.fade_from, self.fade_left = None, 0.0   # cross-fade between screens
+        self.preload()
         self.change("MENU")
+
+    def preload(self):
+        """Load and scale the heavy art once at start-up (it used to cause a
+        short freeze when the inspect and SIM screens first opened), with a
+        progress bar while it runs."""
+        from game import sprites
+        from game.map_view import MapView
+        sim_w = MapView(self.assets).bed_rect(1).width
+        _, _, bw, bh = config.LAYOUT["inspect"]["card_bed"]
+        jobs = [lambda: self.assets.image(config.MENU_BACKGROUND, config.INTERNAL_SIZE),
+                lambda: self.assets.image(config.MAP_IMAGE, config.INTERNAL_SIZE)]
+        for name in config.CHARACTERS:
+            jobs.append(lambda n=name: (sprites.bed_frames(self.assets, n, sim_w),
+                                        sprites.bed_icon(self.assets, n, (bw - 16, bh - 12))))
+        for i, job in enumerate(jobs):
+            if config.FX["loading_screen"]:
+                self.draw_loading(i / len(jobs))
+            job()
+
+    def draw_loading(self, done):
+        """Loading placeholder: title, LOADING and a progress bar (no art needed)."""
+        pygame.event.pump()                  # keep the window responsive
+        s = self.screen
+        s.fill(config.C_BG)
+        ui.glow_text(s, self.assets, config.TITLE.upper(), 90, (960, 380), anchor="center")
+        ui.text(s, self.assets, "LOADING...", 36, (960, 500), config.C_CREAM, anchor="center")
+        bar = pygame.Rect(560, 560, 800, 26)
+        pygame.draw.rect(s, config.C_IRON, bar.inflate(10, 10), border_radius=8)
+        pygame.draw.rect(s, (20, 22, 20), bar, border_radius=6)
+        if done > 0:
+            pygame.draw.rect(s, config.C_GREEN, (bar.x, bar.y, round(bar.w * done), bar.h), border_radius=6)
+        self.present()
 
     # ---------------------------------------------------------------- states
     def change(self, name, **kwargs):
         from game.states import STATES       # imported here: states import App helpers
-        self.fade_from = self.screen.copy()  # last frame of the old screen, faded out on top
-        self.fade_left = config.FADE_SECONDS
+        self.start_fade()
+        self.audio.stop_loops()              # e.g. the treatment loop of the SIM screen
         self.state = STATES[name](self, **kwargs)
         self.state_name = name
+        if name in config.STATE_MUSIC:
+            self.audio.music(config.STATE_MUSIC[name])
         set_cursor(False)                    # every screen starts with the normal arrow
+
+    def start_fade(self):
+        """Keep the last frame of the old screen; draw() fades it out over the new one."""
+        if config.FX["transitions"]:
+            self.fade_from = self.screen.copy()
+            self.fade_left = config.FADE_SECONDS
+
+    def go_back(self, back):
+        """Return to a screen that is still alive (help, settings, replay, debug)."""
+        self.start_fade()
+        self.audio.stop_loops()
+        self.state, self.state_name = back
+
+    def set_setting(self, key, value):
+        """Change one player setting, save it and apply it right away."""
+        self.settings[key] = value
+        save_settings(self.settings)
+        self.audio.apply_volumes()
 
     def start_run(self, seed=None):
         from core.run import RunState, delete_save
@@ -56,7 +117,11 @@ class App:
 
     def draw(self):
         """Draw the screen, then the old screen fading out over it after a change."""
+        ui.hot.clear()                       # the screen registers its buttons while drawing
         self.state.draw(self.screen)
+        if self.settings["muted"]:
+            ui.text(self.screen, self.assets, "MUTED  [M]", 20, (12, config.INTERNAL_SIZE[1] - 8),
+                    config.C_GREY, anchor="bottomleft")
         if self.fade_left > 0 and self.fade_from is not None:
             self.fade_from.set_alpha(int(255 * self.fade_left / config.FADE_SECONDS))
             self.screen.blit(self.fade_from, (0, 0))
@@ -94,12 +159,18 @@ class App:
             self.window.blit(scale(self.screen, r.size), r)
         pygame.display.flip()
 
-    def toggle_fullscreen(self):
+    def toggle_fullscreen(self, save=True):
         self.fullscreen = not self.fullscreen
-        if self.fullscreen:
-            self.window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
-        else:
+        try:
+            if self.fullscreen:
+                self.window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+            else:
+                self.window = pygame.display.set_mode(config.WINDOW_SIZE, pygame.RESIZABLE)
+        except pygame.error:
+            self.fullscreen = not self.fullscreen
             self.window = pygame.display.set_mode(config.WINDOW_SIZE, pygame.RESIZABLE)
+        if save:
+            self.set_setting("fullscreen", self.fullscreen)
 
     # ---------------------------------------------------------------- loop
     def handle(self, event):
@@ -110,14 +181,33 @@ class App:
             self.toggle_fullscreen()
             return
         if event.type == pygame.KEYDOWN and event.key == pygame.K_F2:
-            if self.state_name == "DEBUG":
+            self.audio.stop_loops()
+            if self.state_name == "DEBUG" and self.state.back:
                 self.state.close()
             else:
                 self.change("DEBUG", back=(self.state, self.state_name))
             return
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_m:
+            self.set_setting("muted", not self.settings["muted"])
+            return
         if event.type in MOUSE_EVENTS:
             event = pygame.event.Event(event.type, {**event.dict, "pos": self.to_internal(event.pos)})
+            self.button_sounds(event)
         self.state.handle(event)
+
+    def button_sounds(self, event):
+        """Hover and click sounds for every button drawn last frame (see ui.hot)."""
+        if not config.FX["ui_sounds"]:
+            return
+        under = next((r for r in ui.hot if r.collidepoint(event.pos)), None)
+        if event.type == pygame.MOUSEMOTION:
+            key = tuple(under) if under else None
+            if key != self.hover_rect:
+                self.hover_rect = key
+                if under:
+                    self.audio.play("hover")
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and under:
+            self.audio.play("click")
 
     def frame(self, dt, events):
         """One frame: events, fixed updates already split by the caller, draw."""

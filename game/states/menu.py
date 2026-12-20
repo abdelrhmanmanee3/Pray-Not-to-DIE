@@ -28,7 +28,8 @@ class MenuState(State):
         super().__init__(app)
         L = config.LAYOUT["menu"]
         self.bg = self.assets.image(config.MENU_BACKGROUND, config.INTERNAL_SIZE)
-        self.zones = {"start": pygame.Rect(L["start"]), "exit": pygame.Rect(L["exit"])}
+        self.zones = {"start": pygame.Rect(L["start"]), "exit": pygame.Rect(L["exit"]),
+                      "settings": pygame.Rect(L["settings"])}
         self.saved = load_run()                    # a run left unfinished last time, if any
         if self.saved:
             self.zones["continue"] = pygame.Rect(L["continue"])
@@ -57,6 +58,8 @@ class MenuState(State):
                 self.app.start_run()
             elif self.zones["exit"].collidepoint(event.pos):
                 self.app.quit()
+            elif self.zones["settings"].collidepoint(event.pos):
+                self.app.change("SETTINGS", back=(self, "MENU"))
 
     def update(self, dt):
         self.t += dt
@@ -89,11 +92,15 @@ class MenuState(State):
 
     def draw(self, surf):
         surf.blit(self.bg, (0, 0))
-        for x, y, _ in self.fog:
-            surf.blit(self.puff, (x, y))
-        if self.bat:
+        if config.FX["menu_fog"]:
+            for x, y, _ in self.fog:
+                surf.blit(self.puff, (x, y))
+        if self.bat and config.FX["menu_bats"]:
             self.draw_bat(surf)
         name = self.hovered()
+        ui.clickable(self.zones["start"])
+        ui.clickable(self.zones["exit"])
+        ui.signboard(surf, self.assets, self.zones["settings"], "SETTINGS", 34, hover=name == "settings")
         if self.saved:                              # code-drawn: the art has no CONTINUE sign
             done = len(self.saved.records)
             ui.signboard(surf, self.assets, self.zones["continue"], f"CONTINUE  (WAVE {self.saved.wave})", 34,
@@ -101,7 +108,7 @@ class MenuState(State):
             ui.text(surf, self.assets, f"{done} of {config.TOTAL_WAVES} waves done", 22,
                     (self.zones["continue"].centerx, self.zones["continue"].bottom + 8), config.C_CREAM,
                     anchor="midtop")
-        if name and name != "continue":
+        if name and name not in ("continue", "settings"):
             rect = self.zones[name]
             ui.glow_rect(surf, rect, config.C_GLOW, 1.6 + 0.8 * ui.pulse(self.t), width=20)
             surf.fill((40, 30, 10), rect, special_flags=pygame.BLEND_RGB_ADD)

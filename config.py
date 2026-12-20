@@ -177,6 +177,74 @@ ENDING_LINES = [               # VICTORY: (minimum total stars, line); the first
 BAT_INTERVAL = (9.0, 20.0)     # seconds between bats on the menu
 FOG_LAYERS = 5
 
+# --------------------------------------------------------------------------
+# Polish (Phase 6): every effect can be switched off here. Feel only: none of
+# these touch scheduling or scoring.
+# --------------------------------------------------------------------------
+FX = {
+    "sound": True,             # sound effects
+    "music": True,             # menu and wave music loops
+    "ui_sounds": True,         # hover and click on buttons
+    "heal_glow": True,         # green glow + sparkles around a healed bed
+    "death_flicker": True,     # red flicker on the screen edges when someone dies
+    "reaper_hand": True,       # the Reaper's hand reaches over the bed of the dead
+    "reaper_eyes": True,       # HUD corner: his eyes come closer as the run's health drops
+    "transitions": True,       # cross-fade between all screens
+    "menu_fog": True,          # drifting fog on the main menu
+    "menu_bats": True,         # a rare bat across the menu sky
+    "floating_text": True,     # "Healed!" / "Lost..." rising above the bed
+    "screen_shake": True,      # short shake when a patient dies
+    "tooltips": True,          # inspect: hover an algorithm sign for its cheat-sheet lines
+    "loading_screen": True,    # progress bar while the art is loaded at start-up
+}
+FLOAT_TEXT_SECONDS = 1.3
+FLOAT_TEXT_RISE = 60           # px it rises while fading
+SHAKE_SECONDS = 0.35
+SHAKE_PX = 7
+TOOLTIP_DELAY = 0.35           # seconds of hovering before the tooltip shows
+HEAL_FX_SECONDS = 1.6
+HEAL_SPARKLES = 14
+DEATH_FLICKER_SECONDS = 0.9
+DEATH_FLICKER_DEPTH = 120      # px of red at the screen edges
+REAPER_HAND_SECONDS = 1.8
+REAPER_HAND_SCALE = 1.6        # size of the code-drawn placeholder hand
+REAPER_HAND_IMAGE = "fx/reaper_hand.png"   # not in the repo yet: drawn in code until it is
+REAPER_EYES = (20, 84, 230, 150)           # HUD corner box (over the forest, no bed there)
+REAPER_FULL_LOSS = 0.5         # eyes fully close when this share of the run's patients is lost
+
+# Sound and music (game/audio.py). Files go in assets/audio; a missing file is
+# simply silent (listed once in the console). Sources must go in CREDITS.md.
+AUDIO_DIR = "audio"
+SOUNDS = {                     # name used in code -> file in assets/audio
+    "menu_music": "menu_music.ogg",      # loop
+    "wave_music": "wave_music.ogg",      # loop
+    "click": "ui_click.wav",
+    "hover": "ui_hover.wav",
+    "select": "bed_select.wav",          # Mode 2: a patient was chosen
+    "footstep": "footstep.wav",          # doctor walking (quiet)
+    "treatment": "treatment_loop.wav",   # loops while the doctor treats someone
+    "heal": "heal_chime.wav",
+    "death": "death_toll.wav",           # short bell
+    "wave_win": "wave_win.wav",
+    "wave_fail": "wave_fail.wav",
+    "tick": "countdown_tick.wav",        # inspect timer, last seconds
+}
+MUSIC = ("menu_music", "wave_music")   # streamed and looped with pygame.mixer.music
+SOUND_GAIN = {"footstep": 0.35, "hover": 0.4, "treatment": 0.5, "tick": 0.7}   # per sound, 0-1
+STATE_MUSIC = {"MENU": "menu_music", "INSPECT": "menu_music", "RESULTS": "menu_music",
+               "WAVE_SUMMARY": "menu_music", "VICTORY": "menu_music", "GAME_OVER": "menu_music",
+               "SIM": "wave_music"}  # screens not listed keep whatever is playing
+MUSIC_FADE_MS = 600
+FOOTSTEP_INTERVAL = 0.3        # real seconds between footsteps at 1x
+COUNTDOWN_TICKS = 5            # inspect: tick sound for the last N seconds
+WAVE_WIN_MIN_STARS = 1         # results: win jingle from this many stars, else the fail sting
+
+# Player settings, saved between sessions (game/settings.py)
+SETTINGS_FILE = os.path.join(ROOT_DIR, "settings.json")
+SETTINGS_DEFAULT = {"master": 0.8, "music": 0.6, "effects": 0.8, "muted": False,
+                    "fullscreen": False, "hint": False}   # hint: Mode 2 shows the optimal next pick
+VOLUME_STEP = 0.1              # arrow keys on the settings screen
+
 
 # "How it works" cheat sheet: per algorithm, 2 lines, strength, weakness.
 ALGO_HELP = {
@@ -212,7 +280,6 @@ MODE_PLAY = "play"             # Mode 2: the player picks who is treated
 MODE2_PREEMPTION_FROM_WAVE = 3 # Mode 2: from this wave on, clicking a bed while the doctor is
                                # busy interrupts him (preemptive, compared with SRTF); earlier
                                # waves only queue who is next (non-preemptive, compared with SJF)
-MODE2_HINT_DEFAULT = False     # Mode 2: show the optimal algorithm's next choice (pause menu / H)
 TOAST_SECONDS = 1.6            # how long an invalid-click message stays
 
 # --------------------------------------------------------------------------
@@ -249,6 +316,7 @@ LAYOUT = {
     "menu": {
         "start": (791, 837, 336, 80),    # over the baked START GAME sign
         "continue": (300, 843, 440, 80), # code-drawn sign, only when a saved run exists
+        "settings": (1300, 958, 300, 66),# code-drawn sign (clear of the doctor in the art)
         "exit": (830, 938, 258, 67),     # over the baked EXIT sign
         "fog_band": (0, 560, 1920, 520),
         "bat_band": (60, 260),           # y range of the bat's flight
@@ -283,7 +351,7 @@ LAYOUT = {
         "toast": (960, 430),              # short message for an invalid click (midtop, corridor wall)
         "pause_menu": (330, 440, 500, 400),   # over the reception: no beds there
         "pause_button": (60, 115, 380, 64),   # first button, offset inside the pause menu
-        "pause_step": 80,                     # RESUME, HINT (Mode 2), LEAVE RUN
+        "pause_step": 80,                     # RESUME, SETTINGS, QUIT TO MENU
         "bed_label_gems": 9,              # gem size above each bed
     },
     "results": {
@@ -319,6 +387,11 @@ LAYOUT = {
         "title": (960, 20), "subtitle": (960, 92),
         "origin": (40, 140), "card": (600, 410), "gap": (20, 20), "cols": 3,
         "back": (1560, 992, 320, 70),
+    },
+    "settings": {
+        "title": (960, 60), "panel": (430, 190, 1060, 620),
+        "row_origin": (490, 250), "row_step": 92, "label_w": 300, "slider": (330, 18, 520, 26),
+        "back": (800, 960, 320, 70),
     },
     "game_over": {
         "title": (960, 120),

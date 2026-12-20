@@ -71,10 +71,11 @@ def frame_count(character):
     return config.BED_FRAME_COUNT_OVERRIDE.get(character, config.BED_FRAME_COUNT)
 
 
-def load_bed_strip(assets, character):
-    """Raw frames of one character's bed strip; placeholder if missing."""
+def load_bed_strip(assets, character, count=None):
+    """Raw frames of one character's bed strip (the first `count` only, if
+    given); placeholder if missing."""
     frames = []
-    for n in range(1, frame_count(character) + 1):
+    for n in range(1, (count or frame_count(character)) + 1):
         rel = f"{config.CHARACTERS_DIR}/{character}/{character}_{n}.png"
         surf = assets.load_raw(rel)
         if surf is None:
@@ -186,7 +187,7 @@ def bed_icon(assets, character, box):
     """The sick frame cropped to the bed and fitted inside box (w, h) - for cards."""
     key = ("icon", character, box)
     if key not in _bed_cache:
-        raw = load_bed_strip(assets, character)[0]
+        raw = load_bed_strip(assets, character, count=1)[0]     # only the sick frame is needed
         crop = raw.subsurface(raw.get_bounding_rect())
         s = min(box[0] / crop.get_width(), box[1] / crop.get_height())
         _bed_cache[key] = pygame.transform.smoothscale(

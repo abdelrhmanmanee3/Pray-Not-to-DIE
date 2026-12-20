@@ -31,7 +31,7 @@ class DebugState(State):
 
     def close(self):
         if self.back:
-            self.app.state, self.app.state_name = self.back
+            self.app.go_back(self.back)
         else:
             self.app.change("MENU")
 

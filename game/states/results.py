@@ -29,6 +29,8 @@ class ResultsState(State):
         self.insights = explain(self.rec.player, self.rec.comparison, self.rec.optimal,
                                 self.rec.mode == config.MODE_PLAY)
         self.bg = dark_backdrop(self.assets)
+        won = self.rec.score.stars >= config.WAVE_WIN_MIN_STARS
+        app.audio.play("wave_win" if won else "wave_fail")
         self.buttons = {"menu": pygame.Rect(L["menu"]), "retry": pygame.Rect(L["retry"]),
                         "next": pygame.Rect(L["next"]), "help": pygame.Rect(L["help"]),
                         "replay": pygame.Rect(L["replay"]), "replay_prev": pygame.Rect(L["replay_prev"]),

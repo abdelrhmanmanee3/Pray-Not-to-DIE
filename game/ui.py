@@ -5,6 +5,14 @@ import pygame
 
 import config
 
+# Clickable rects drawn this frame. The app uses last frame's list to play the
+# hover and click sounds for every button without each screen doing it.
+hot = []
+
+
+def clickable(rect):
+    hot.append(pygame.Rect(rect))
+
 
 def text(surf, assets, s, size, pos, color=config.C_CREAM, anchor="topleft", bold=False):
     img = assets.text(s, size, color, bold)
@@ -95,6 +103,7 @@ def signboard(surf, assets, rect, label, size=40, hover=False, selected=False,
               color=config.C_CREAM, chains=True):
     """A hanging wooden sign used as a button."""
     rect = pygame.Rect(rect)
+    clickable(rect)
     if chains:
         for cx in (rect.left + 30, rect.right - 30):
             pygame.draw.line(surf, config.C_IRON_LIGHT, (cx, rect.top - 14), (cx, rect.top), 3)
@@ -126,6 +135,7 @@ def button(surf, assets, rect, label, mouse, t=0.0, size=34, green=False):
     rect = pygame.Rect(rect)
     hover = rect.collidepoint(mouse)
     if green:
+        clickable(rect)
         glow_rect(surf, rect, config.C_GREEN, 0.9 + (0.6 if hover else 0.3) * pulse(t))
         pygame.draw.rect(surf, config.C_GREEN_DARK, rect, border_radius=8)
         pygame.draw.rect(surf, config.C_GREEN, rect, 3, border_radius=8)

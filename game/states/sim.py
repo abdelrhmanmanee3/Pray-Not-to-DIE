@@ -16,7 +16,7 @@ from core.metrics import compute, patient_metrics
 from core.patient import priority_to_pips
 from core.run import save_run
 from core.schedulers import SJF, SRTF, PlayerChoice, all_schedulers
-from game import sprites, ui
+from game import effects, sprites, ui
 from game.app import set_cursor
 from game.clock import SimClock
 from game.map_view import MapView
@@ -58,16 +58,14 @@ class SimState(State):
             self.algorithm, self.preemptive = PlayerChoice.name, False
             self.end_time = None
             self.clock.paused = True       # time starts with the player's first pick
-        self.show_hint = config.MODE2_HINT_DEFAULT
         self.hint_id = None                            # Mode 2: optimal algorithm's pick right now
         self.toast, self.toast_left = "", 0.0          # message for an invalid click
         self.hand_cursor = False
         self.menu_rect = pygame.Rect(L["pause_menu"])
         bx, by, bw, bh = L["pause_button"]
         self.resume_rect = pygame.Rect(self.menu_rect.x + bx, self.menu_rect.y + by, bw, bh)
-        self.hint_rect = self.resume_rect.move(0, L["pause_step"])
-        slots = 2 if self.mode == config.MODE_PLAY else 1          # HINT only exists in Mode 2
-        self.leave_rect = self.resume_rect.move(0, slots * L["pause_step"])
+        self.settings_rect = self.resume_rect.move(0, L["pause_step"])
+        self.leave_rect = self.resume_rect.move(0, 2 * L["pause_step"])
         self.menu_rect.h = self.leave_rect.bottom + 60 - self.menu_rect.y     # fit the buttons
         self.map = MapView(self.assets)
         self.show_map_debug = False                    # F3
@@ -78,6 +76,10 @@ class SimState(State):
         self.log = []                                  # last events, newest last
         self.finished_at = None                        # real time when the wave ended
         self.doctor_sprite = sprites.DoctorSprite(self.assets)
+        self.step_timer = 0.0                          # footstep sound countdown
+        self.fx = []                                   # running visual effects (game/effects.py)
+        self.hand_image = (self.assets.load_raw(config.REAPER_HAND_IMAGE)
+                           if self.assets.exists(config.REAPER_HAND_IMAGE) else None)
         self.walk_paths = {}                           # Walk -> screen points along the corridors
         n = len(config.SPEEDS) + 1
         bx, by, bw, bh = L["speed_buttons"]
@@ -137,7 +139,7 @@ class SimState(State):
             elif event.key in (pygame.K_MINUS, pygame.K_KP_MINUS):
                 self.clock.slower()
             elif self.mode == config.MODE_PLAY and event.key == pygame.K_h:
-                self.show_hint = not self.show_hint
+                self.app.set_setting("hint", not self.show_hint)
             elif self.mode == config.MODE_PLAY and pygame.K_1 <= event.key <= pygame.K_8:
                 self.pick(event.key - pygame.K_1 + 1)
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -145,14 +147,15 @@ class SimState(State):
                 if self.resume_rect.collidepoint(event.pos):
                     self.clock.paused = False
                     return
-                if self.mode == config.MODE_PLAY and self.hint_rect.collidepoint(event.pos):
-                    self.show_hint = not self.show_hint
+                if self.settings_rect.collidepoint(event.pos):
+                    self.app.change("SETTINGS", back=(self, "SIM"))   # we stay paused meanwhile
                     return
                 if self.leave_rect.collidepoint(event.pos):
                     if self.replay is not None:
                         self.go_back()                 # a replay just returns to the results
                     else:
-                        self.app.change("GAME_OVER")   # leaving mid-wave ends the run early
+                        # back to the menu: finished waves stay saved, CONTINUE restarts this wave
+                        self.app.change("MENU")
                     return
                 if self.menu_rect.collidepoint(event.pos):
                     return
@@ -167,6 +170,10 @@ class SimState(State):
                 for p in self.patients:
                     if self.bed_rect(p.id).collidepoint(event.pos):
                         self.pick(p.id)
+
+    @property
+    def show_hint(self):
+        return self.app.settings["hint"]
 
     def menu_open(self):
         """The pause menu shows whenever time is paused, except while Mode 2
@@ -194,6 +201,7 @@ class SimState(State):
             return
         busy = self.sim.current is not None or self.sim.switch_left > 0
         self.player.decide(self.sim.t, pid, interrupt=busy and self.run.preemption_allowed)
+        self.app.audio.play("select")
         if self.waiting_first_pick():
             self.clock.paused = False      # first pick starts the wave
 
@@ -219,6 +227,7 @@ class SimState(State):
                 set_cursor(hand)
         for spr in self.sprites.values():
             spr.update(dt)
+        self.fx = [f for f in self.fx if f.update(dt)]
         self.animate_doctor(dt)
         self.check_end()
 
@@ -240,8 +249,24 @@ class SimState(State):
             self.event_index += 1
             if e.kind == "finish":
                 self.sprites[e.patient_id].set_state("healing")
+                self.app.audio.play("heal")
+                if config.FX["heal_glow"]:
+                    self.fx.append(effects.HealFX(self.bed_rect(e.patient_id), seed=e.patient_id))
+                if config.FX["floating_text"]:
+                    self.fx.append(effects.FloatText(self.assets, "Healed!", self.float_pos(e.patient_id),
+                                                     config.C_GREEN))
             elif e.kind == "death":
                 self.sprites[e.patient_id].set_state("dead")
+                self.app.audio.play("death")
+                if config.FX["death_flicker"]:
+                    self.fx.append(effects.DeathFlicker())
+                if config.FX["reaper_hand"]:
+                    self.fx.append(effects.ReaperHand(self.bed_rect(e.patient_id), self.hand_image))
+                if config.FX["floating_text"]:
+                    self.fx.append(effects.FloatText(self.assets, "Lost...", self.float_pos(e.patient_id),
+                                                     config.C_RED))
+                if config.FX["screen_shake"]:
+                    self.fx.append(effects.Shake(seed=e.patient_id))
             words = {"arrive": "arrives", "start": "starts treatment", "preempt": "is interrupted",
                      "finish": "is healed", "death": "DIED"}
             line = (f"t={e.t:>2}  doctor walks to P{e.patient_id}" if e.kind == "switch"
@@ -297,6 +322,12 @@ class SimState(State):
             anim = "watch"              # nobody to treat: CPU idle
         self.doctor_sprite.play(anim)
         self.doctor_sprite.update(dt * speed)
+        # sounds: quiet footsteps while walking, a loop while treating
+        self.step_timer -= dt * speed
+        if anim.startswith("walk") and self.step_timer <= 0:
+            self.app.audio.play("footstep")
+            self.step_timer = config.FOOTSTEP_INTERVAL
+        self.app.audio.loop("treatment", speed > 0 and anim in ("examining", "writing"))
 
     def walking_ticks(self):
         """Context-switch time so far: ticks spent walking up to now."""
@@ -310,9 +341,8 @@ class SimState(State):
 
     def go_back(self):
         """End a replay: show the RESULTS screen we came from, unchanged."""
-        self.app.fade_from = self.app.screen.copy()
-        self.app.fade_left = config.FADE_SECONDS
-        self.app.state, self.app.state_name = self.back
+        self.app.go_back(self.back)
+        self.app.audio.music(config.STATE_MUSIC["RESULTS"])
 
     def check_end(self):
         if not self.wave_over():
@@ -387,6 +417,16 @@ class SimState(State):
             ui.glow_text(surf, a, "HINT", 22, (bed.centerx, bed.centery + 12), config.C_GLOW,
                          glow=(0, 0, 0), anchor="center")
 
+    def float_pos(self, pid):
+        bed = self.bed_rect(pid)
+        return bed.centerx, bed.top - 10
+
+    def reaper_danger(self):
+        """0 = nobody lost in this run so far ... 1 = REAPER_FULL_LOSS of them lost."""
+        states = [self.state_of(p) for p in self.patients]
+        health = effects.run_health(self.run.records, self.run.wave, states.count("healed"), states.count("dead"))
+        return min(1.0, (1 - health) / config.REAPER_FULL_LOSS)
+
     def draw_doctor(self, surf):
         pos, heading, at = self.doctor_place()
         feet = (int(pos.x), int(pos.y))
@@ -412,7 +452,7 @@ class SimState(State):
         cpu_txt = "idle" if cpu is None else "walking" if cpu == SWITCH else f"treating P{cpu}"
         ui.text(surf, a, f"CPU: {cpu_txt}", 24, (x, y))
         y += 32
-        ui.text(surf, a, "Context switch", 24, (x, y))
+        ui.text(surf, a, "Switch time", 24, (x, y))     # context switches = walking
         ui.text(surf, a, f"{self.walking_ticks():.0f} ticks", 24, (box.right - 22, y), (190, 190, 190),
                 anchor="topright")
         y += 44
@@ -477,16 +517,13 @@ class SimState(State):
         mouse = self.app.mouse_pos()
         ui.signboard(surf, a, self.resume_rect, "RESUME", 32, hover=self.resume_rect.collidepoint(mouse),
                      chains=False)
-        if self.mode == config.MODE_PLAY:
-            label = f"HINT: {'ON' if self.show_hint else 'OFF'}"
-            ui.signboard(surf, a, self.hint_rect, label, 32, hover=self.hint_rect.collidepoint(mouse),
-                         selected=self.show_hint, chains=False)
-        leave = "BACK TO RESULTS" if self.replay is not None else "LEAVE RUN"
+        ui.signboard(surf, a, self.settings_rect, "SETTINGS", 32, hover=self.settings_rect.collidepoint(mouse),
+                     chains=False)
+        leave = "BACK TO RESULTS" if self.replay is not None else "QUIT TO MENU"
         ui.signboard(surf, a, self.leave_rect, leave, 32, hover=self.leave_rect.collidepoint(mouse),
                      color=config.C_RED, chains=False)
-        note = "Hint = who the optimal algorithm would pick" if self.mode == config.MODE_PLAY \
-            else "Replay only: nothing is scored" if self.replay is not None \
-            else "Leaving ends the run (GAME OVER)"
+        note = ("Replay only: nothing is scored" if self.replay is not None
+                else "Finished waves stay saved; this wave restarts")
         ui.text(surf, a, note, 20, (self.menu_rect.centerx, self.leave_rect.bottom + 14), config.C_GREY,
                 anchor="midtop")
 
@@ -499,9 +536,17 @@ class SimState(State):
         for p in self.patients:
             self.draw_bed(surf, p, mouse)
         self.draw_doctor(surf)
+        for f in self.fx:
+            if not isinstance(f, effects.DeathFlicker):
+                f.draw(surf)
         self.draw_stats(surf)
         ui.gantt(surf, self.assets, L["gantt"], self.timeline, config.WAVE_LENGTH, title="GANTT (live)", now=self.now)
         self.draw_controls(surf)
+        if config.FX["reaper_eyes"]:
+            effects.draw_reaper_eyes(surf, config.REAPER_EYES, self.reaper_danger(), self.t)
+        for f in self.fx:
+            if isinstance(f, effects.DeathFlicker):        # on top of everything
+                f.draw(surf)
         if self.clock.paused and self.waiting_first_pick():
             ui.glow_text(surf, self.assets, "PICK A PATIENT TO START", 80, L["center_msg"], anchor="center")
         if self.menu_open():
@@ -514,3 +559,6 @@ class SimState(State):
             surf.blit(img, img.get_rect(center=box.center))
         if self.finished_at is not None:
             ui.glow_text(surf, self.assets, "WAVE OVER", 80, L["center_msg"], config.C_GLOW, anchor="center")
+        shake = next((f for f in self.fx if isinstance(f, effects.Shake)), None)
+        if shake:
+            surf.scroll(*shake.offset())                    # move the finished picture a few px
